@@ -23,6 +23,33 @@ export default function VoiceInterfaceModal({
 }: VoiceInterfaceModalProps) {
   const [responseSubmitted, setResponseSubmitted] = useState<'YES' | 'NO' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+
+  // Speak transcript using Web Speech API when modal opens
+  const speakTranscript = React.useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const cleanText = transcript.replace(/^Agent\s*5B:\s*/i, '');
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.rate = 0.95;
+      utterance.pitch = 1.0;
+      utterance.onstart = () => setIsPlayingAudio(true);
+      utterance.onend = () => setIsPlayingAudio(false);
+      utterance.onerror = () => setIsPlayingAudio(false);
+      window.speechSynthesis.speak(utterance);
+    }
+  }, [transcript]);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      speakTranscript();
+    }
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [isOpen, speakTranscript]);
 
   if (!isOpen || !workflowId) return null;
 
@@ -90,9 +117,17 @@ export default function VoiceInterfaceModal({
 
         {/* Transcript Box */}
         <div className="rounded-2xl border border-indigo-500/20 bg-slate-950/60 p-4 mb-6 text-xs text-slate-200 leading-relaxed shadow-inner">
-          <p className="font-medium text-indigo-300 mb-1 flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
-            <Mic className="h-3 w-3" /> Call Transcript
-          </p>
+          <div className="flex items-center justify-between mb-1">
+            <p className="font-medium text-indigo-300 flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
+              <Mic className="h-3 w-3" /> Call Transcript
+            </p>
+            <button
+              onClick={speakTranscript}
+              className="flex items-center gap-1 text-[10px] text-indigo-400 hover:text-indigo-200 transition bg-indigo-500/10 px-2 py-0.5 rounded-md border border-indigo-500/20"
+            >
+              <Volume2 className="h-3 w-3" /> {isPlayingAudio ? 'Speaking...' : 'Replay Audio'}
+            </button>
+          </div>
           <p className="italic">{transcript}</p>
         </div>
 

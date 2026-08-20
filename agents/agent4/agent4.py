@@ -66,6 +66,8 @@ class ClaimsValidator:
         # Initialize embeddings and Pinecone
         try:
             self.embeddings = download_embeddings()
+            if not self.embeddings:
+                raise ValueError("Embeddings model not loaded")
             self.vectorstore = PineconeVectorStore(
                 index_name=pinecone_index,
                 embedding=self.embeddings
@@ -73,7 +75,9 @@ class ClaimsValidator:
             self.pinecone_available = True
             logger.info("  Pinecone connected - using real policy vectors")
         except Exception as e:
-            logger.warning(f"⚠️ Pinecone not available: {e}")
+            logger.warning(f"⚠️ Pinecone vectorstore notice: {e}")
+            self.embeddings = None
+            self.vectorstore = None
             self.pinecone_available = False
         
         # Initialize Groq for REAL inference (not simulation)

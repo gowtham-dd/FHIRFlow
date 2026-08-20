@@ -20,8 +20,8 @@ load_dotenv(override=True)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-DEEPGRAM_KEY = os.getenv("DEEPGRAM_STT_KEY")
-TTS_KEY = os.getenv("DEEPGRAM_TTS_KEY")
+DEEPGRAM_KEY = (os.getenv("DEEPGRAM_STT_KEY") or "").strip('"').strip("'")
+TTS_KEY = (os.getenv("DEEPGRAM_TTS_KEY") or "").strip('"').strip("'")
 
 FLUX_URL = (
     "wss://api.deepgram.com/v1/listen"
@@ -104,33 +104,27 @@ Respond with only YES or NO.
 
             await ws.send(json.dumps({"type": "Flush"}))
 
-            p = _pyaudio.PyAudio()
-
-            stream = p.open(
-                format=_pyaudio.paInt16,
-                channels=1,
-                rate=16000,
-                output=True
-            )
-
-            while True:
-
-                message = await ws.recv()
-
-                if isinstance(message, bytes):
-
-                    stream.write(message)
-
-                else:
-
-                    data = json.loads(message)
-
-                    if data.get("type") == "Flushed":
-                        break
-
-            stream.stop_stream()
-            stream.close()
-            p.terminate()
+            if _pyaudio and PYAUDIO_AVAILABLE:
+                p = _pyaudio.PyAudio()
+                stream = p.open(
+                    format=_pyaudio.paInt16,
+                    channels=1,
+                    rate=16000,
+                    output=True
+                )
+                while True:
+                    message = await ws.recv()
+                    if isinstance(message, bytes):
+                        stream.write(message)
+                    else:
+                        data = json.loads(message)
+                        if data.get("type") == "Flushed":
+                            break
+                stream.stop_stream()
+                stream.close()
+                p.terminate()
+            else:
+                logger.warning("⚠️ PyAudio not available for audio output")
 
             print("🔊 TTS FINISHED")
 

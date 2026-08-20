@@ -169,7 +169,7 @@ def _send_email(subject: str, html_body: str, plain_body: str) -> bool:
             server.starttls()
             server.login(SMTP_USER, SMTP_PASSWORD)
             server.sendmail(FROM_ADDR, recipients, msg.as_string())
-        logger.info("Ticket email sent → %s", recipients)
+        logger.info("Ticket email sent -> %s", recipients)
         return True
     except Exception as exc:
         logger.error("Failed to send ticket email: %s", exc)

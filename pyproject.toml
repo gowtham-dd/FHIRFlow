@@ -37,6 +37,7 @@ dependencies = [
     "langsmith",
     "deepeval",
     "langchain-ollama",
+    "pyaudio>=0.2.14",
 ]
 
 [tool.setuptools.packages.find]

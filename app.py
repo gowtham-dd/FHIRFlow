@@ -188,9 +188,9 @@ def log_to_langsmith(run_name: str, run_type: str, inputs: dict, outputs: dict, 
             parent_run_id=parent_run_id,
             project_name=LANGSMITH_PROJECT
         )
-        return run.id
+        return getattr(run, 'id', str(run)) if run else None
     except Exception as e:
-        print(f"⚠️ LangSmith log error: {e}")
+        print(f"⚠️ LangSmith log info: {e}")
         return None
 
 def log_workflow_start(workflow_id: str, claim_data: dict):
@@ -251,16 +251,18 @@ def log_validation_result(workflow_id: str, claim_id: str, decision: dict):
             project_name=LANGSMITH_PROJECT
         )
         
-        if decision.get('decision') == 'APPROVED':
+        run_id = getattr(run, 'id', str(run)) if run else None
+        
+        if run_id and decision.get('decision') == 'APPROVED':
             langsmith_client.create_feedback(
-                run_id=run.id,
+                run_id=run_id,
                 key="validation_accuracy",
                 score=1.0,
                 comment="Claim approved - correct decision"
             )
-        elif decision.get('decision') == 'REJECTED':
+        elif run_id and decision.get('decision') == 'REJECTED':
             langsmith_client.create_feedback(
-                run_id=run.id,
+                run_id=run_id,
                 key="validation_accuracy",
                 score=1.0,
                 comment="Claim rejected - correct decision"
