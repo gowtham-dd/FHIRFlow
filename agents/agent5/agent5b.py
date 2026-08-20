@@ -15,7 +15,7 @@ except ImportError:
     _pyaudio = None
     PYAUDIO_AVAILABLE = False
 
-load_dotenv()
+load_dotenv(override=True)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -36,9 +36,10 @@ class VoiceAgent:
 
     def __init__(self):
 
+        model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.llm = ChatGroq(
             api_key=os.getenv("GROQ_API_KEY"),
-            model="llama-3.1-8b-instant",
+            model=model_name,
             temperature=0.3
         )
 

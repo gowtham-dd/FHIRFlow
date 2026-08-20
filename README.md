@@ -1,6 +1,6 @@
 # 🏥 Healthcare Claims Multi-Agent System
 
-An end-to-end AI-powered pipeline for automating CPT/HCPCS medical claim validation, built with **LangGraph**, **Groq Llama 3.1**, **Deepgram**, **Pinecone**, and **FHIR**. The system detects policy changes, updates patient records, validates claims against live payer policies, routes approved claims for EDI submission, and conducts real voice calls with patients for rejected claims.
+An end-to-end AI-powered pipeline for automating CPT/HCPCS medical claim validation, built with **LangGraph**, **Groq GPT-OSS-120B**, **Deepgram**, **Pinecone**, and **FHIR**. The system detects policy changes, updates patient records, validates claims against live payer policies, routes approved claims for EDI submission, and conducts real voice calls with patients for rejected claims.
 
 ---
 
@@ -31,7 +31,7 @@ When a healthcare provider submits a claim, this system:
 4. **Routes** approved claims to EDI 837 generation for payer submission
 5. **Calls the patient** via a real AI voice call (Deepgram TTS + STT + Groq LLM) for rejected claims, offering a correction
 
-All agents are orchestrated by LangGraph. A Flask dashboard provides real-time workflow visibility — each agent's status updates live as the pipeline runs.
+All agents are orchestrated by LangGraph. A FastAPI dashboard provides real-time workflow visibility — each agent's status updates live as the pipeline runs.
 
 ---
 
@@ -39,7 +39,7 @@ All agents are orchestrated by LangGraph. A Flask dashboard provides real-time w
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    Flask Dashboard (app.py)                  │
+│                   FastAPI Dashboard (app.py)                │
 │              Upload JSON  →  Trigger Workflow                │
 └────────────────────────┬────────────────────────────────────┘
                          │
@@ -71,11 +71,11 @@ All agents are orchestrated by LangGraph. A Flask dashboard provides real-time w
 ### Agent 2 — Policy Change Detector
 **File:** `agents/agent2/agent2.py`
 
-Compares newly downloaded policy PDFs against existing Pinecone vectors to detect changes in payer coverage rules. Uses Groq Llama 3.1 to extract structured diffs (prior auth requirements, dose limits, CPT/HCPCS code changes) and writes them to a timestamped JSON for Agent 3 to consume.
+Compated newly downloaded policy PDFs against existing Pinecone vectors to detect changes in payer coverage rules. Uses Groq GPT-OSS-120B to extract structured diffs (prior auth requirements, dose limits, CPT/HCPCS code changes) and writes them to a timestamped JSON for Agent 3 to consume.
 
 - **Input:** Policy PDF files from `agent1` downloads
 - **Output:** `policy_changes_<timestamp>.json`
-- **Models:** Groq `llama-3.1-8b-instant`, Pinecone vector similarity
+- **Models:** Groq `openai/gpt-oss-120b`, Pinecone vector similarity
 - **Key logic:** Retrieves old policy text from Pinecone, sends old+new to LLM for structured diff, re-vectorises the new policy
 
 ### Agent 3 — FHIR Batch Updater
@@ -91,11 +91,11 @@ Applies policy changes from Agent 2 to the FHIR procedure database. Flags proced
 ### Agent 4 — Claims Validator
 **File:** `agents/agent4/agent4.py`
 
-The core decision engine. Fetches the patient's procedure history from FHIR, retrieves relevant policy documents from Pinecone via semantic search, and sends everything to Groq Llama 3.1 for a structured APPROVED/REJECTED decision with reasoning, confidence, and suggested CPT/HCPCS alternatives.
+The core decision engine. Fetches the patient's procedure history from FHIR, retrieves relevant policy documents from Pinecone via semantic search, and sends everything to Groq GPT-OSS-120B for a structured APPROVED/REJECTED decision with reasoning, confidence, and suggested CPT/HCPCS alternatives.
 
 - **Input:** Claim JSON (`patient_id`, `code`, `dose`, `units`, `date_of_service`, `diagnosis`)
 - **Output:** `{ decision, confidence, reasoning, policy_citations, suggested_alternatives, next_steps }`
-- **Models:** Groq `llama-3.1-8b-instant`, Pinecone cosine similarity, HuggingFace `all-MiniLM-L6-v2` embeddings
+- **Models:** Groq `openai/gpt-oss-120b`, Pinecone cosine similarity, HuggingFace `all-MiniLM-L6-v2` embeddings
 - **Key logic:** Prompt includes patient history, procedure frequency, policy text, and explicit reasoning chain
 
 ### Agent 5A — Approval Router
@@ -114,7 +114,7 @@ For rejected claims, Agent 5B places a real AI voice call to the patient. It spe
 
 - **Input:** Rejected decision + patient contact details
 - **Output:** Patient intent (YES/NO) → correction or escalation ticket
-- **Models:** Deepgram `nova-2` STT, Deepgram `aura-asteria-en` TTS, Groq `llama-3.1-8b-instant` intent classification
+- **Models:** Deepgram `nova-2` STT, Deepgram `aura-asteria-en` TTS, Groq `openai/gpt-oss-120b` intent classification
 - **Key logic:** Runs in an isolated thread with its own asyncio event loop to avoid deadlocking LangGraph's outer loop. 8-second silence timer defaults to YES if no speech detected.
 
 ---
@@ -124,15 +124,15 @@ For rejected claims, Agent 5B places a real AI voice call to the patient. It spe
 | Component | Technology |
 |-----------|------------|
 | Agent orchestration | LangGraph (StateGraph + MemorySaver) |
-| LLM inference | Groq API — Llama 3.1 8B Instant |
+| LLM inference | Groq API — GPT-OSS-120B (`openai/gpt-oss-120b`) |
 | Vector database | Pinecone |
 | Embeddings | HuggingFace `all-MiniLM-L6-v2` |
 | Speech-to-text | Deepgram Nova-2 (WebSocket streaming) |
 | Text-to-speech | Deepgram Aura Asteria (WebSocket streaming) |
 | Audio I/O | PyAudio |
 | Patient records | FHIR R4 Procedure schema (SQLite) |
-| Backend API | Flask |
-| Frontend | HTML + Tailwind CSS |
+| Backend API | FastAPI + Uvicorn + CORS Middleware |
+| Frontend App | Next.js (React 19 + TypeScript + Tailwind CSS) |
 | Claim format | EDI 837 |
 
 ---
@@ -141,8 +141,15 @@ For rejected claims, Agent 5B places a real AI voice call to the patient. It spe
 
 ```
 .
-├── app.py                        # Flask backend + REST API
+├── app.py                        # FastAPI backend + REST API (/api/...)
 ├── langgraph_workflow.py         # LangGraph orchestration of all agents
+├── frontend/                     # Next.js App Router Web Application
+│   ├── src/
+│   │   ├── app/                  # Next.js Pages (page.tsx, layout.tsx, globals.css)
+│   │   ├── components/           # Navbar, StatsCards, UploadSection, WorkflowModal, VoiceInterfaceModal, ClaimsTable
+│   │   └── lib/api.ts            # Frontend REST API client
+│   ├── package.json
+│   └── tsconfig.json
 ├── data/
 │   └── claims.db                 # SQLite: claims, workflows, tickets, patients
 ├── uploads/                      # Temporary uploaded JSON files
@@ -159,8 +166,7 @@ For rejected claims, Agent 5B places a real AI voice call to the patient. It spe
 │       └── agent5b.py            # Voice Agent (Deepgram)
 ├── helper/
 │   └── helper.py                 # load_pdf_files(), download_embeddings()
-├── templates/
-│   └── index.html                # Dashboard UI
+├── pyproject.toml                # Project configuration and uv dependencies
 └── .env                          # API keys (not committed)
 ```
 
@@ -171,6 +177,8 @@ For rejected claims, Agent 5B places a real AI voice call to the patient. It spe
 ### Prerequisites
 
 - Python 3.10+
+- Node.js 18+ & `npm`
+- `uv` package manager (`pip install uv`)
 - `portaudio` system library (required for PyAudio)
 
 ```bash
@@ -181,30 +189,22 @@ brew install portaudio
 sudo apt-get install portaudio19-dev
 ```
 
-### Install Python dependencies
+### 1. Install Python dependencies
+
+Install dependencies defined in `pyproject.toml`:
 
 ```bash
-pip install -r requirements.txt
+uv sync
+# Or using pip directly:
+pip install -r requirements.txt (or uv pip install -e .)
 ```
 
-A complete `requirements.txt` should include:
+### 2. Install Next.js Frontend dependencies
 
-```
-flask
-python-dotenv
-langgraph
-langchain-groq
-langchain-pinecone
-langchain-huggingface
-langchain-text-splitters
-langchain-core
-sentence-transformers
-pinecone-client
-deepgram-sdk
-websockets
-pyaudio
-pandas
-requests
+```bash
+cd frontend
+npm install
+cd ..
 ```
 
 ---
@@ -226,32 +226,49 @@ DEEPGRAM_STT_KEY=...
 # Deepgram — TTS (Agent 5B voice output)
 DEEPGRAM_TTS_KEY=...
 
-# Flask
-SECRET_KEY=your-secret-key-here
-
-# Optional: override Flask base URL for voice-response polling
-# FLASK_BASE_URL=http://127.0.0.1:5000
+# Optional: Next.js API endpoint override (default http://127.0.0.1:5000)
+NEXT_PUBLIC_API_URL=http://127.0.0.1:5000
 ```
-
-> **Note:** `DEEPGRAM_STT_KEY` and `DEEPGRAM_TTS_KEY` can be the same key if your Deepgram project has both STT and TTS enabled.
-
-The Pinecone index must be named `fhirdb` (or update `pinecone_index_name` in the agent constructors). It should be pre-populated with your payer policy documents using `download_embeddings()` from `helper/helper.py`.
 
 ---
 
 ## Running the System
 
-### 1. Start the Flask dashboard
+To run the complete system, you will start the **FastAPI Backend** and the **Next.js Frontend**.
+
+### 1. Ingest Policy Vectors to Pinecone (Initial Setup)
+
+```bash
+uv run python store_index.py
+```
+
+### 2. Start the FastAPI Backend
+
+In your primary terminal, start the FastAPI API server:
 
 ```bash
 python app.py
+# Or using uv / uvicorn:
+uv run uvicorn app:app --port 5000 --reload
 ```
+*(Runs on `http://127.0.0.1:5000`)*
 
-Open `http://localhost:5000` in your browser.
+### 3. Start the Next.js Frontend
 
-### 2. Submit a claim
+In a second terminal window, navigate to the `frontend` directory and start the Next.js development server:
 
-Upload a JSON file via the dashboard, or use the **Sample** / **Batch** buttons to run with built-in test data.
+```bash
+cd frontend
+npm run dev
+```
+*(Runs on `http://localhost:3000`)*
+
+### 4. Access the Dashboard & Submit Claims
+
+1. Open **`http://localhost:3000`** in your browser.
+2. Click **"Sample Claim"** or **"Batch Sample"**, or drag & drop a custom claim JSON file into the upload zone.
+3. The **LangGraph Multi-Agent Overlay** will pop up automatically, visualizing real-time execution across Agents 2, 3, 4, 5A, and 5B.
+4. If a claim is rejected, **Voice Agent 5B** will present the interactive call interface with voice buttons ("Yes, correct it" / "No, appeal").
 
 **Single claim format:**
 ```json
@@ -269,16 +286,15 @@ Upload a JSON file via the dashboard, or use the **Sample** / **Batch** buttons 
 
 **Batch format:** wrap multiple claim objects in a JSON array `[{...}, {...}]`.
 
-### 3. Run Agent 5B standalone (voice only)
+### 5. Production Build of Next.js App
 
-To test the voice agent in isolation against a pre-existing Agent 4 results file:
+To test or deploy the production build of the Next.js application:
 
 ```bash
-cd agents/agent5
-python agent5b.py
+cd frontend
+npm run build
+npm start
 ```
-
-It reads `../agent4/agent4_results_<timestamp>.json`, filters for rejected claims, and calls each one.
 
 ---
 

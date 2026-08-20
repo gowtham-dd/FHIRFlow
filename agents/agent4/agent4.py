@@ -35,7 +35,7 @@ except ImportError:
         return OpenAIEmbeddings()
 
 # Load environment
-load_dotenv()
+load_dotenv(override=True)
 
 # Configure logging
 logging.basicConfig(
@@ -81,13 +81,14 @@ class ClaimsValidator:
         if not groq_api_key:
             raise ValueError("❌ GROQ_API_KEY not found in environment variables")
         
+        model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.llm = ChatGroq(
             api_key=groq_api_key,
-            model="llama-3.1-8b-instant",  # REAL Llama 3.1 model on Groq
+            model=model_name,  # REAL GPT-OSS-120B model on Groq
             temperature=0.1,  # Low for consistent decisions
             max_tokens=1000
         )
-        logger.info("  Groq Llama 3.1 initialized - making REAL API calls")
+        logger.info(f"  Groq GPT-OSS-120B ({model_name}) initialized - making REAL API calls")
         
         # Statistics tracking
         self.stats = {
@@ -373,35 +374,58 @@ Your response must be valid JSON only, no other text.
             )
             
             # Parse response
+            raw_content = response.content if hasattr(response, 'content') else str(response)
+            decision = None
+            
+            # 1. Try direct json.loads
             try:
-                # Try to parse entire response as JSON
-                decision = json.loads(response.content)
-                logger.info(f"  Groq API responded with valid JSON")
-            except:
-                # Fallback: extract JSON from response
-                json_match = re.search(r'\{.*\}', response.content, re.DOTALL)
+                decision = json.loads(raw_content)
+                logger.info("  Groq API responded with valid JSON")
+            except Exception:
+                pass
+            
+            # 2. Try removing markdown code blocks (```json ... ```)
+            if not decision:
+                cleaned = re.sub(r'```(?:json)?\s*', '', raw_content)
+                cleaned = re.sub(r'```', '', cleaned).strip()
+                try:
+                    decision = json.loads(cleaned)
+                    logger.info("  Parsed cleaned Groq response as JSON")
+                except Exception:
+                    pass
+            
+            # 3. Try regex extraction with trailing comma cleaning
+            if not decision:
+                json_match = re.search(r'\{.*\}', raw_content, re.DOTALL)
                 if json_match:
-                    decision = json.loads(json_match.group(0))
-                    logger.info(f"  Extracted JSON from Groq response")
+                    try:
+                        json_str = json_match.group(0)
+                        # Remove trailing commas before } or ]
+                        json_str_cleaned = re.sub(r',\s*([\}\]])', r'\1', json_str)
+                        decision = json.loads(json_str_cleaned)
+                        logger.info("  Extracted and parsed regex JSON from Groq response")
+                    except Exception:
+                        pass
+            
+            # 4. Ultimate Fallback: Create structured decision from text
+            if not decision:
+                content_lower = raw_content.lower()
+                if "approve" in content_lower:
+                    decision_text = "APPROVED"
+                elif "reject" in content_lower:
+                    decision_text = "REJECTED"
                 else:
-                    # Create a structured decision from text
-                    content = response.content.lower()
-                    if "approve" in content:
-                        decision_text = "APPROVED"
-                    elif "reject" in content:
-                        decision_text = "REJECTED"
-                    else:
-                        decision_text = "PENDING_REVIEW"
-                    
-                    decision = {
-                        "decision": decision_text,
-                        "confidence": "low",
-                        "reasoning": response.content[:500],
-                        "policy_citations": [],
-                        "suggested_alternatives": [],
-                        "next_steps": "Manual review required"
-                    }
-                    logger.warning(f"⚠️ Using fallback parsing for Groq response")
+                    decision_text = "PENDING_REVIEW"
+                
+                decision = {
+                    "decision": decision_text,
+                    "confidence": "low",
+                    "reasoning": raw_content[:500],
+                    "policy_citations": [],
+                    "suggested_alternatives": [],
+                    "next_steps": "Manual review required"
+                }
+                logger.warning("⚠️ Using text fallback parsing for Groq response")
             
             # Ensure required fields exist
             required_fields = ["decision", "confidence", "reasoning", "policy_citations", "suggested_alternatives", "next_steps"]

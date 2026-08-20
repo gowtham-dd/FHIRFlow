@@ -41,7 +41,7 @@ RESULTS_FILE = f"evaluation_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.j
 # Models to evaluate
 MODELS = [
     {
-        "name": "llama-3.1-8b-instant",
+        "name": "openai/gpt-oss-120b",
         "provider": "groq",
         "api_key": os.getenv("GROQ_API_KEY"),
         "temperature": 0.1
@@ -50,12 +50,6 @@ MODELS = [
         "name": "medgamma-ollama",
         "provider": "ollama",
         "base_url": "http://localhost:11434",
-        "temperature": 0.1
-    },
-    {
-        "name": "llama-3-8b",
-        "provider": "groq",
-        "api_key": os.getenv("GROQ_API_KEY"),
         "temperature": 0.1
     }
 ]

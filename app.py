@@ -1,10 +1,19 @@
 """
-Healthcare Claims Dashboard - Fixed app.py
-Key fixes:
-  1. /api/workflow/<id>/voice-response  endpoint added
-  2. workflows table now inserts start_time as ISO string always
-  3. Workflow messages stored/returned correctly for UI polling
-  4. LangSmith tracking added for monitoring and benchmarking
+Healthcare Claims Dashboard - FastAPI Implementation
+Endpoints:
+  - GET  /                                  (Dashboard UI)
+  - GET  /api/claims                         (Recent claims)
+  - GET  /api/policy-updates                 (Policy change events)
+  - GET  /api/tickets                        (Escalation tickets)
+  - GET  /api/stats                          (Dashboard counts)
+  - POST /api/upload                         (Upload JSON claim & start workflow)
+  - GET  /api/workflows                      (List workflow summaries)
+  - GET  /api/workflow/{id}                  (Workflow details)
+  - GET  /api/workflow/{id}/messages         (Workflow polling messages)
+  - POST /api/workflow/{id}/voice-response   (Submit patient YES/NO decision)
+  - GET  /api/workflow/{id}/voice-response   (Poll patient decision for Agent 5B)
+  - GET  /api/langsmith/status               (LangSmith integration status)
+  - GET  /api/langsmith/metrics              (LangSmith metrics summary)
 """
 
 import os
@@ -12,27 +21,30 @@ import json
 import sqlite3
 import threading
 import asyncio
-import importlib.util
 import sys
-import time
-import glob
 import atexit
 from datetime import datetime
 from pathlib import Path
-from flask import Flask, render_template, request, jsonify
+from typing import Optional, Dict, Any, List
+
+from fastapi import FastAPI, Request, File, UploadFile, HTTPException, status
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
 from dotenv import load_dotenv
-import pandas as pd
 
 # LangSmith imports
 from langsmith import Client
-from langsmith.run_helpers import trace, get_current_run_tree
 
 if sys.platform == 'win32':
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'):
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
-load_dotenv()
+load_dotenv(override=True)
 
 # Initialize LangSmith client
 LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY")
@@ -40,24 +52,43 @@ LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "FHIRFlow")
 LANGSMITH_ENABLED = bool(LANGSMITH_API_KEY)
 
 if LANGSMITH_ENABLED:
-    langsmith_client = Client(api_key=LANGSMITH_API_KEY)
-    print(f"✅ LangSmith tracking enabled for project: {LANGSMITH_PROJECT}")
+    try:
+        langsmith_client = Client(api_key=LANGSMITH_API_KEY)
+        print(f"✅ LangSmith tracking enabled for project: {LANGSMITH_PROJECT}")
+    except Exception as e:
+        langsmith_client = None
+        print(f"⚠️ LangSmith init error: {e}")
 else:
     langsmith_client = None
     print("⚠️ LangSmith tracking disabled (set LANGSMITH_API_KEY to enable)")
 
-app = Flask(__name__)
-app.config['SECRET_KEY']          = os.getenv('SECRET_KEY', 'dev-secret-key')
-app.config['UPLOAD_FOLDER']       = 'uploads'
-app.config['MAX_CONTENT_LENGTH']  = 16 * 1024 * 1024
+app = FastAPI(
+    title="Healthcare Claims Dashboard",
+    description="Multi-Agent System powered by Groq GPT-OSS-120B & LangGraph",
+    version="1.0.0"
+)
 
-os.makedirs('uploads',          exist_ok=True)
-os.makedirs('data',             exist_ok=True)
-os.makedirs('agents/agent2',   exist_ok=True)
-os.makedirs('agents/agent3',   exist_ok=True)
-os.makedirs('agents/agent4',   exist_ok=True)
-os.makedirs('agents/agent5a',  exist_ok=True)
-os.makedirs('agents/agent5b',  exist_ok=True)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+UPLOAD_FOLDER = 'uploads'
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs('data', exist_ok=True)
+os.makedirs('agents/agent2', exist_ok=True)
+os.makedirs('agents/agent3', exist_ok=True)
+os.makedirs('agents/agent4', exist_ok=True)
+os.makedirs('agents/agent5a', exist_ok=True)
+os.makedirs('agents/agent5b', exist_ok=True)
+
+if os.path.exists("static"):
+    app.mount("/static", StaticFiles(directory="static"), name="static")
+
+templates = Jinja2Templates(directory="templates")
 
 DB_PATH = 'data/claims.db'
 
@@ -88,7 +119,7 @@ def cleanup():
     global _EMBEDDINGS_INSTANCE
     _EMBEDDINGS_INSTANCE = None
 
-# ── Database ──────────────────────────────────────────────────────────────────
+# ── Database Initialization ───────────────────────────────────────────────────
 def init_database():
     conn   = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -120,14 +151,10 @@ def init_database():
             priority TEXT, status TEXT, created_at TIMESTAMP, resolved_at TIMESTAMP
         )
     ''')
-    # workflows: messages column stores JSON array of {agent,message,status,ts}
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS workflows (
             id TEXT PRIMARY KEY, claim_id TEXT, status TEXT, current_step TEXT,
-            start_time TEXT,   -- ISO string, always set on insert
-            end_time TEXT,
-            result TEXT,
-            messages TEXT      -- JSON array
+            start_time TEXT, end_time TEXT, result TEXT, messages TEXT
         )
     ''')
 
@@ -149,10 +176,8 @@ init_database()
 
 # ── LangSmith tracking helpers ───────────────────────────────────────────────
 def log_to_langsmith(run_name: str, run_type: str, inputs: dict, outputs: dict, tags: list = None, parent_run_id: str = None):
-    """Log a run to LangSmith if enabled"""
-    if not LANGSMITH_ENABLED:
+    if not LANGSMITH_ENABLED or not langsmith_client:
         return None
-    
     try:
         run = langsmith_client.create_run(
             name=run_name,
@@ -169,7 +194,6 @@ def log_to_langsmith(run_name: str, run_type: str, inputs: dict, outputs: dict, 
         return None
 
 def log_workflow_start(workflow_id: str, claim_data: dict):
-    """Log workflow start to LangSmith"""
     return log_to_langsmith(
         run_name=f"Workflow: {workflow_id}",
         run_type="chain",
@@ -185,19 +209,7 @@ def log_workflow_start(workflow_id: str, claim_data: dict):
         tags=["workflow", "start"]
     )
 
-def log_agent_step(workflow_id: str, agent_name: str, step_input: dict, step_output: dict, parent_run_id: str = None):
-    """Log individual agent step to LangSmith"""
-    return log_to_langsmith(
-        run_name=f"{agent_name}: {workflow_id}",
-        run_type="tool",
-        inputs=step_input,
-        outputs=step_output,
-        tags=["agent", agent_name.lower().replace(" ", "-")],
-        parent_run_id=parent_run_id
-    )
-
 def log_workflow_complete(workflow_id: str, final_state: dict, parent_run_id: str = None):
-    """Log workflow completion to LangSmith"""
     return log_to_langsmith(
         run_name=f"Workflow Complete: {workflow_id}",
         run_type="chain",
@@ -214,10 +226,8 @@ def log_workflow_complete(workflow_id: str, final_state: dict, parent_run_id: st
     )
 
 def log_validation_result(workflow_id: str, claim_id: str, decision: dict):
-    """Log validation result to LangSmith as a separate run for metrics"""
-    if not LANGSMITH_ENABLED:
+    if not LANGSMITH_ENABLED or not langsmith_client:
         return None
-    
     try:
         run = langsmith_client.create_run(
             name=f"Validation: {claim_id}",
@@ -236,12 +246,11 @@ def log_validation_result(workflow_id: str, claim_id: str, decision: dict):
             tags=["validation", decision.get('decision', '').lower()],
             extra={
                 "workflow_id": workflow_id,
-                "model": "llama-3.1-8b-instant"
+                "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
             },
             project_name=LANGSMITH_PROJECT
         )
         
-        # Add feedback score based on decision
         if decision.get('decision') == 'APPROVED':
             langsmith_client.create_feedback(
                 run_id=run.id,
@@ -263,29 +272,7 @@ def log_validation_result(workflow_id: str, claim_id: str, decision: dict):
         return None
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-def create_ticket(claim, reason):
-    ticket_id = f"TKT{datetime.now().strftime('%Y%m%d%H%M%S')}"
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute(
-        'INSERT INTO tickets (id,claim_id,patient_id,issue,priority,status,created_at) VALUES (?,?,?,?,?,?,?)',
-        (ticket_id, claim.get('claim_id'), claim.get('patient_id'), reason, 'medium', 'open', datetime.now().isoformat())
-    )
-    conn.commit(); conn.close()
-    
-    # Log ticket creation to LangSmith
-    if LANGSMITH_ENABLED:
-        log_to_langsmith(
-            run_name=f"Ticket Created: {ticket_id}",
-            run_type="tool",
-            inputs={"claim_id": claim.get('claim_id'), "reason": reason},
-            outputs={"ticket_id": ticket_id, "priority": "medium"},
-            tags=["ticket", "creation"]
-        )
-    
-    return ticket_id
-
 def workflow_push_message(wf_id: str, agent: str, message: str, status: str = 'info'):
-    """Thread-safe: append a message to a workflow's messages column."""
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
     cursor.execute('SELECT messages FROM workflows WHERE id=?', (wf_id,))
     row = cursor.fetchone()
@@ -297,48 +284,44 @@ def workflow_push_message(wf_id: str, agent: str, message: str, status: str = 'i
                    (json.dumps(msgs), agent, wf_id))
     conn.commit(); conn.close()
 
-def workflow_set_status(wf_id: str, status: str, result: dict = None):
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute(
-        'UPDATE workflows SET status=?, end_time=?, result=? WHERE id=?',
-        (status, datetime.now().isoformat(), json.dumps(result) if result else None, wf_id)
-    )
-    conn.commit(); conn.close()
-
 # ── Routes ────────────────────────────────────────────────────────────────────
-@app.route('/')
-def index():
-    return render_template('index.html')
 
-@app.route('/api/claims')
-def get_claims():
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    return templates.TemplateResponse(request=request, name="index.html")
+
+@app.get("/api/claims")
+async def get_claims():
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
         claims = [dict(r) for r in conn.execute('SELECT * FROM claims ORDER BY created_at DESC LIMIT 50')]
-        conn.close(); return jsonify(claims)
+        conn.close()
+        return claims
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/policy-updates')
-def get_policy_updates():
+@app.get("/api/policy-updates")
+async def get_policy_updates():
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
         rows = [dict(r) for r in conn.execute('SELECT * FROM policy_updates ORDER BY detected_at DESC LIMIT 10')]
-        conn.close(); return jsonify(rows)
+        conn.close()
+        return rows
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/tickets')
-def get_tickets():
+@app.get("/api/tickets")
+async def get_tickets():
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
         rows = [dict(r) for r in conn.execute('SELECT * FROM tickets ORDER BY created_at DESC LIMIT 20')]
-        conn.close(); return jsonify(rows)
+        conn.close()
+        return rows
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/stats')
-def get_stats():
+@app.get("/api/stats")
+async def get_stats():
     try:
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         def q(sql): return cursor.execute(sql).fetchone()[0]
@@ -349,29 +332,27 @@ def get_stats():
             'open_tickets':   q("SELECT COUNT(*) FROM tickets WHERE status='open'"),
             'recent_policies':q("SELECT COUNT(*) FROM policy_updates WHERE detected_at > date('now','-7 days')"),
         }
-        conn.close(); return jsonify(data)
+        conn.close()
+        return data
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/upload', methods=['POST'])
-def upload_patient_data():
+@app.post("/api/upload")
+async def upload_patient_data(file: UploadFile = File(...)):
     print(f"\n{'='*50}\n📁 Upload at {datetime.now()}\n{'='*50}")
-    if 'file' not in request.files:
-        return jsonify({'error': 'No file uploaded'}), 400
-    file = request.files['file']
     if not file.filename.endswith('.json'):
-        return jsonify({'error': 'Only JSON files are allowed'}), 400
+        raise HTTPException(status_code=400, detail="Only JSON files are allowed")
 
-    filepath = os.path.join(app.config['UPLOAD_FOLDER'], file.filename)
-    file.save(filepath)
+    filepath = os.path.join(UPLOAD_FOLDER, file.filename)
+    content = await file.read()
+    with open(filepath, "wb") as f:
+        f.write(content)
 
     try:
-        with open(filepath, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data = json.loads(content.decode('utf-8'))
         claims   = [data] if isinstance(data, dict) else data
         batch_id = f"batch_{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
-        # Log batch upload to LangSmith
         if LANGSMITH_ENABLED:
             log_to_langsmith(
                 run_name=f"Batch Upload: {batch_id}",
@@ -384,7 +365,7 @@ def upload_patient_data():
         try:
             from langgraph_workflow import run_workflow
         except ImportError as e:
-            return jsonify({'error': f'Cannot import langgraph_workflow: {e}'}), 500
+            raise HTTPException(status_code=500, detail=f"Cannot import langgraph_workflow: {e}")
 
         def run_workflows():
             loop = asyncio.new_event_loop()
@@ -394,15 +375,10 @@ def upload_patient_data():
                     claim['id'] = f"CLM{datetime.now().strftime('%Y%m%d%H%M%S')}_{i}"
                 print(f"\n🔄 Processing claim {i+1}/{len(claims)}: {claim['id']}")
                 try:
-                    # Run workflow and capture result for LangSmith
                     workflow_id = loop.run_until_complete(run_workflow(claim))
                     
-                    # Log workflow start
                     if LANGSMITH_ENABLED:
                         parent_id = log_workflow_start(workflow_id, claim)
-                        
-                        # The actual agent steps will be logged inside langgraph_workflow.py
-                        # We just need to ensure validation results are logged here
                         from langgraph_workflow import get_workflow_state
                         final_state = get_workflow_state(workflow_id)
                         if final_state and final_state.get('validation_result'):
@@ -428,64 +404,69 @@ def upload_patient_data():
         t = threading.Thread(target=run_workflows, daemon=True)
         t.start()
 
-        return jsonify({'status': 'processing', 'batch_id': batch_id, 'claims': len(claims),
-                        'message': f'Started {len(claims)} workflow(s)'})
+        return {
+            'status': 'processing', 
+            'batch_id': batch_id, 
+            'claims': len(claims),
+            'message': f'Started {len(claims)} workflow(s)'
+        }
     except json.JSONDecodeError as e:
-        return jsonify({'error': f'Invalid JSON: {e}'}), 400
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}")
     except Exception as e:
         import traceback; traceback.print_exc()
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/workflow/<workflow_id>')
-def get_workflow_status(workflow_id):
+@app.get("/api/workflow/{workflow_id}")
+async def get_workflow_status(workflow_id: str):
     try:
         from langgraph_workflow import get_workflow_state
         state = get_workflow_state(workflow_id)
-        if state: return jsonify(state)
-        return jsonify({'error': 'Workflow not found'}), 404
+        if state:
+            return state
+        raise HTTPException(status_code=404, detail="Workflow not found")
+    except HTTPException:
+        raise
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/workflows')
-def get_all_workflows():
+@app.get("/api/workflows")
+async def get_all_workflows():
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
         rows = conn.execute(
             'SELECT id,claim_id,status,current_step,start_time,end_time FROM workflows ORDER BY start_time DESC LIMIT 20'
         ).fetchall()
         conn.close()
-        return jsonify([dict(r) for r in rows])
+        return [dict(r) for r in rows]
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/workflow/<workflow_id>/messages')
-def get_workflow_messages(workflow_id):
+@app.get("/api/workflow/{workflow_id}/messages")
+async def get_workflow_messages(workflow_id: str):
     try:
         conn = sqlite3.connect(DB_PATH); conn.row_factory = sqlite3.Row
         row  = conn.execute('SELECT status,current_step,messages FROM workflows WHERE id=?', (workflow_id,)).fetchone()
         conn.close()
         if not row:
-            return jsonify({'messages': [], 'status': 'not_found'})
-        return jsonify({
+            return {'messages': [], 'status': 'not_found'}
+        return {
             'messages':     json.loads(row['messages'] or '[]'),
             'status':       row['status'],
             'current_step': row['current_step'],
-        })
+        }
     except Exception as e:
-        return jsonify({'error': str(e), 'messages': []}), 500
+        return {'error': str(e), 'messages': []}
 
-# ── NEW: voice response endpoint ──────────────────────────────────────────────
-@app.route('/api/workflow/<workflow_id>/voice-response', methods=['POST'])
-def receive_voice_response(workflow_id):
+@app.post("/api/workflow/{workflow_id}/voice-response")
+async def receive_voice_response(workflow_id: str, request: Request):
     """Store the patient's voice button response so Agent 5B can pick it up."""
     try:
-        body     = request.get_json(force=True) or {}
-        response = body.get('response', '').upper()
+        body = await request.json()
+        response = (body.get('response', '') if isinstance(body, dict) else '').upper()
         _voice_responses[workflow_id] = response
         print(f"📞 Voice response for {workflow_id}: {response}")
         workflow_push_message(workflow_id, 'Patient', f'Response: {response}', 'response')
         
-        # Log voice response to LangSmith
         if LANGSMITH_ENABLED:
             log_to_langsmith(
                 run_name=f"Voice Response: {workflow_id}",
@@ -495,41 +476,36 @@ def receive_voice_response(workflow_id):
                 tags=["voice", "patient-response"]
             )
         
-        return jsonify({'ok': True, 'response': response})
+        return {'ok': True, 'response': response}
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
-@app.route('/api/workflow/<workflow_id>/voice-response', methods=['GET'])
-def poll_voice_response(workflow_id):
+@app.get("/api/workflow/{workflow_id}/voice-response")
+async def poll_voice_response(workflow_id: str):
     """Agent 5B polls this to see if the patient answered via the UI."""
     resp = _voice_responses.pop(workflow_id, None)
-    return jsonify({'response': resp})
+    return {'response': resp}
 
-# ── LangSmith dashboard endpoints ─────────────────────────────────────────────
-@app.route('/api/langsmith/status')
-def langsmith_status():
-    """Check if LangSmith is enabled and return project info"""
-    return jsonify({
+@app.get("/api/langsmith/status")
+async def langsmith_status():
+    return {
         'enabled': LANGSMITH_ENABLED,
         'project': LANGSMITH_PROJECT,
         'api_key_set': bool(LANGSMITH_API_KEY)
-    })
+    }
 
-@app.route('/api/langsmith/metrics')
-def langsmith_metrics():
-    """Get aggregated metrics from LangSmith for dashboard"""
-    if not LANGSMITH_ENABLED:
-        return jsonify({'error': 'LangSmith not enabled'}), 400
+@app.get("/api/langsmith/metrics")
+async def langsmith_metrics():
+    if not LANGSMITH_ENABLED or not langsmith_client:
+        raise HTTPException(status_code=400, detail="LangSmith not enabled")
     
     try:
-        # Get recent runs
         runs = list(langsmith_client.list_runs(
             project_name=LANGSMITH_PROJECT,
             execution_order=1,
             limit=100
         ))
         
-        # Calculate metrics
         total_runs = len(runs)
         validation_runs = [r for r in runs if 'validation' in r.name.lower()]
         approved_count = 0
@@ -541,15 +517,15 @@ def langsmith_metrics():
             elif run.outputs and run.outputs.get('decision') == 'REJECTED':
                 rejected_count += 1
         
-        return jsonify({
+        return {
             'total_runs': total_runs,
             'validation_runs': len(validation_runs),
             'approved': approved_count,
             'rejected': rejected_count,
             'accuracy': (approved_count + rejected_count) / len(validation_runs) if validation_runs else 0
-        })
+        }
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    uvicorn.run("app:app", host="127.0.0.1", port=5000, reload=True)

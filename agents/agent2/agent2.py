@@ -13,10 +13,24 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from dotenv import load_dotenv
-from pinecone import Pinecone
-from langchain_pinecone import PineconeVectorStore
+
+try:
+    from pinecone import Pinecone
+    from langchain_pinecone import PineconeVectorStore
+except Exception as _e:
+    Pinecone = None
+    PineconeVectorStore = None
+
 from langchain_groq import ChatGroq
-from langchain_text_splitters import RecursiveCharacterTextSplitter  # Changed import
+
+try:
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+except Exception as _e:
+    try:
+        from langchain.text_splitter import RecursiveCharacterTextSplitter
+    except Exception:
+        RecursiveCharacterTextSplitter = None
+
 from langchain_core.prompts import PromptTemplate
 from langchain_core.documents import Document
 
@@ -43,7 +57,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Load environment variables
-load_dotenv()
+load_dotenv(override=True)
 
 class PolicyChangeDetector:
     """
@@ -70,14 +84,15 @@ class PolicyChangeDetector:
             embedding=self.embeddings
         )
         
-        # Initialize Groq with Llama 3.1
+        # Initialize Groq with GPT-OSS-120B
         groq_api_key = os.getenv("GROQ_API_KEY")
         if not groq_api_key:
             raise ValueError("GROQ_API_KEY not found in environment variables")
         
+        model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.llm = ChatGroq(
             api_key=groq_api_key,
-            model="llama-3.1-8b-instant",
+            model=model_name,
             temperature=0.1,
             max_tokens=2000,
             timeout=30,
@@ -448,7 +463,7 @@ Summary:""",
         Format changes for Agent 3 (FHIR Batch Updater)
         """
         print("\n" + "="*60)
-        print("🚀 AGENT 2 OUTPUT: Policy Changes Detected (Groq + Llama 3.1)")
+        print("🚀 AGENT 2 OUTPUT: Policy Changes Detected (Groq + GPT-OSS-120B)")
         print("="*60)
         
         if not changes:
