@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "FHIRFlow Healthcare Claims Engine - Next.js",
-  description: "Real-time Multi-Agent CPT Claim Validation powered by LangGraph, FastAPI, and Groq GPT-OSS-120B",
+  title: "Hospital-OS — Agentic Hospital Operating System",
+  description: "HL7 FHIR Event-Driven Multi-Agent Healthcare Platform powered by LangGraph, FastAPI, and Groq GPT-OSS-120B",
 };
 
 export default function RootLayout({
@@ -25,9 +25,13 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
+      suppressHydrationWarning
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-slate-950 text-slate-100 font-sans selection:bg-blue-500 selection:text-white">
+      <body 
+        suppressHydrationWarning
+        className="min-h-full flex flex-col bg-slate-50 text-slate-900 font-sans selection:bg-teal-500 selection:text-white"
+      >
         {children}
       </body>
     </html>

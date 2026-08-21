@@ -1,180 +1,174 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React from 'react';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
-import StatsCards from '@/components/StatsCards';
-import UploadSection from '@/components/UploadSection';
-import ClaimsTable from '@/components/ClaimsTable';
-import PolicyUpdates from '@/components/PolicyUpdates';
-import TicketsList from '@/components/TicketsList';
-import WorkflowModal from '@/components/WorkflowModal';
-import VoiceInterfaceModal from '@/components/VoiceInterfaceModal';
-import {
-  fetchStats,
-  fetchClaims,
-  fetchPolicyUpdates,
-  fetchTickets,
-  fetchWorkflows,
-  fetchWorkflowMessages,
-  DashboardStats,
-  Claim,
-  PolicyUpdate,
-  EscalationTicket,
-  WorkflowMessage,
-} from '@/lib/api';
+import PortfolioHero from '@/components/PortfolioHero';
+import PortfolioMetricsCharts from '@/components/PortfolioMetricsCharts';
+import PortfolioArchitecture from '@/components/PortfolioArchitecture';
+import { Stethoscope, Activity, TestTube, UserCheck, ArrowRight } from 'lucide-react';
 
 export default function Home() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [claims, setClaims] = useState<Claim[]>([]);
-  const [policies, setPolicies] = useState<PolicyUpdate[]>([]);
-  const [tickets, setTickets] = useState<EscalationTicket[]>([]);
-  const [recentWorkflows, setRecentWorkflows] = useState<any[]>([]);
-
-  const [isLoading, setIsLoading] = useState(true);
-  const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
-  const [activeClaimId, setActiveClaimId] = useState<string | null>(null);
-
-  const [isWorkflowModalOpen, setIsWorkflowModalOpen] = useState(false);
-  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
-
-  const [workflowMessages, setWorkflowMessages] = useState<WorkflowMessage[]>([]);
-  const [currentStep, setCurrentStep] = useState<string>('Initializing');
-  const [workflowStatus, setWorkflowStatus] = useState<string>('pending');
-
-  // Load all dashboard data
-  const loadDashboardData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const [sData, cData, pData, tData, wData] = await Promise.all([
-        fetchStats().catch(() => null),
-        fetchClaims().catch(() => []),
-        fetchPolicyUpdates().catch(() => []),
-        fetchTickets().catch(() => []),
-        fetchWorkflows().catch(() => []),
-      ]);
-
-      if (sData) setStats(sData);
-      setClaims(cData);
-      setPolicies(pData);
-      setTickets(tData);
-      setRecentWorkflows(wData);
-    } catch (err) {
-      console.error('Error loading dashboard data:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadDashboardData();
-  }, [loadDashboardData]);
-
-  // Handle workflow creation trigger
-  const handleWorkflowTriggered = async (batchId: string) => {
-    // Poll recent workflows to find the newly created workflow ID
-    setTimeout(async () => {
-      try {
-        const wfs = await fetchWorkflows();
-        setRecentWorkflows(wfs);
-        if (wfs.length > 0) {
-          const latest = wfs[0];
-          setActiveWorkflowId(latest.id);
-          setActiveClaimId(latest.claim_id || latest.id);
-          setIsWorkflowModalOpen(true);
-        }
-      } catch (e) {
-        console.error(e);
-      }
-    }, 1000);
-  };
-
-  // Poll active workflow state
-  useEffect(() => {
-    if (!activeWorkflowId) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetchWorkflowMessages(activeWorkflowId);
-        setWorkflowMessages(res.messages || []);
-        if (res.current_step) setCurrentStep(res.current_step);
-        if (res.status) setWorkflowStatus(res.status);
-
-        // Check if Agent 5B Voice step is active
-        if (
-          res.current_step?.toLowerCase().includes('agent 5b') ||
-          res.current_step?.toLowerCase().includes('voice')
-        ) {
-          setIsVoiceModalOpen(true);
-        }
-
-        // When completed or errored
-        if (res.status === 'completed' || res.status === 'error') {
-          setTimeout(() => {
-            loadDashboardData();
-          }, 1500);
-        }
-      } catch (err) {
-        console.error('Polling workflow error:', err);
-      }
-    }, 2000);
-
-    return () => clearInterval(interval);
-  }, [activeWorkflowId, loadDashboardData]);
-
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-blue-500 selection:text-white">
-      {/* Top Glass Navbar */}
-      <Navbar
-        onRefresh={loadDashboardData}
-        onOpenWorkflowModal={() => setIsWorkflowModalOpen(true)}
-        hasActiveWorkflow={!!activeWorkflowId}
-      />
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 selection:bg-blue-500 selection:text-white">
+      {/* Top Navbar */}
+      <Navbar />
 
-      {/* Main Content Area */}
-      <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-8">
-        {/* Stats Metrics Cards */}
-        <StatsCards stats={stats} isLoading={isLoading} />
+      {/* Main Portfolio Content */}
+      <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-16">
+        
+        {/* 1. Hero Banner */}
+        <PortfolioHero />
 
-        {/* Core Layout Grid */}
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
-          {/* Left Column (Upload & Recent Workflows) */}
-          <div className="lg:col-span-1 space-y-6">
-            <UploadSection
-              onWorkflowTriggered={handleWorkflowTriggered}
-              recentWorkflows={recentWorkflows}
-            />
-            <PolicyUpdates policies={policies} />
+        {/* 2. Portfolio Impact Metrics & ROI Charts */}
+        <PortfolioMetricsCharts />
+
+        {/* 3. Architecture Blueprint Flow */}
+        <PortfolioArchitecture />
+
+        {/* 4. Dedicated Role Solutions Overview */}
+        <div className="space-y-8">
+          <div className="text-center max-w-2xl mx-auto space-y-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
+              Role-Governed Ecosystem
+            </span>
+            <h2 className="text-3xl font-extrabold text-slate-900">Enterprise Role Portals</h2>
+            <p className="text-xs sm:text-sm text-slate-500">
+              Each stakeholder accesses an isolated, role-specific dashboard via secure login
+            </p>
           </div>
 
-          {/* Right Column (Claims Table & Tickets) */}
-          <div className="lg:col-span-2 space-y-6">
-            <ClaimsTable claims={claims} isLoading={isLoading} />
-            <TicketsList tickets={tickets} />
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            {/* Doctor */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
+                    <Stethoscope className="h-5 w-5" />
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                    Doctor
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Doctor Cockpit</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Surgery Readiness Scorecard (0-100%) & Pre-Op Clearances.</p>
+                </div>
+              </div>
+
+              <Link
+                href="/login"
+                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
+              >
+                <span>Access Doctor Portal</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            {/* Admin */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
+                    <Activity className="h-5 w-5" />
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                    Admin
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Command Center</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Bottleneck Intelligence Tracer & Master Claims Hub.</p>
+                </div>
+              </div>
+
+              <Link
+                href="/login"
+                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
+              >
+                <span>Access Admin Portal</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            {/* Lab Tech */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
+                    <TestTube className="h-5 w-5" />
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                    Lab Tech
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Diagnostic Hub</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Lab Work Orders & Real-time Event Sync.</p>
+                </div>
+              </div>
+
+              <Link
+                href="/login"
+                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
+              >
+                <span>Access Lab Portal</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            {/* Patient */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
+                    <UserCheck className="h-5 w-5" />
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                    Patient
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Patient Care Hub</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">My Health Record & Voice Verification Agent.</p>
+                </div>
+              </div>
+
+              <Link
+                href="/login"
+                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
+              >
+                <span>Access Patient Portal</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           </div>
+        </div>
+
+        {/* 5. CTA Banner */}
+        <div className="rounded-3xl border border-blue-200 bg-blue-600 p-8 sm:p-12 text-white shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold">Sign In to Hospital-OS</h2>
+            <p className="text-xs sm:text-sm text-blue-100 mt-1">Select your role and authenticate into your isolated dashboard.</p>
+          </div>
+
+          <Link
+            href="/login"
+            className="rounded-2xl bg-white px-8 py-4 text-xs font-extrabold text-slate-900 shadow-lg transition hover:bg-slate-100 active:scale-95 shrink-0"
+          >
+            Access Login Gateway →
+          </Link>
         </div>
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-800 bg-slate-900/50 py-6 text-center text-xs text-slate-500">
-        <p>FHIRFlow Multi-Agent Healthcare Platform • Next.js Frontend • Groq GPT-OSS-120B & LangGraph Engine</p>
+      <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
+        <p>Hospital Agentic Operating System (Hospital-OS) • Healthtech Portfolio • HL7 FHIR Engine</p>
       </footer>
-
-      {/* Interactive Workflow Overlay Modal */}
-      <WorkflowModal
-        isOpen={isWorkflowModalOpen}
-        onClose={() => setIsWorkflowModalOpen(false)}
-        claimId={activeClaimId}
-        currentStep={currentStep}
-        status={workflowStatus}
-        messages={workflowMessages}
-      />
-
-      {/* Voice Call Interface Modal for Agent 5B */}
-      <VoiceInterfaceModal
-        isOpen={isVoiceModalOpen}
-        onClose={() => setIsVoiceModalOpen(false)}
-        workflowId={activeWorkflowId}
-      />
     </div>
   );
 }

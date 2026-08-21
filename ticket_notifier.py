@@ -636,3 +636,51 @@ This is an automated notification from the Healthcare Claims AI System.
     ok = _send_email(subject, html, plain)
     logger.info("Ticket %s closed with outcome=%s, email=%s", ticket_id, outcome, ok)
     return ok
+
+
+def send_patient_care_notification_email(patient_email: str, patient_name: str, title: str, message: str, action_instructions: str = "Please visit Hospital Building") -> bool:
+    """
+    Dispatches a professional HTML Care Notification email directly to the patient
+    when a surgery is booked or a diagnostic scan is ordered by a doctor.
+    """
+    if not patient_email or "@" not in patient_email:
+        logger.warning(f"Invalid patient email '{patient_email}' - skipping SMTP dispatch.")
+        return False
+        
+    subject = f"🏥 [Hospital-OS Care Alert] {title} - {patient_name}"
+    
+    body = f"""
+    <div class="alert-box alert-success">
+      <strong>🔔 New Care Plan Notification for {patient_name}</strong><br/>
+      {message}
+    </div>
+    <div class="section">
+      <div class="section-title">📍 Action Requested</div>
+      <div style="font-size:15px;font-weight:600;color:#2c3e50;background:#ebf5fb;padding:12px;border-radius:8px;border-left:4px solid #3498db;">
+        {action_instructions}
+      </div>
+    </div>
+    <div class="section">
+      <div class="section-title">📞 Questions or Rescheduling?</div>
+      <p style="font-size:13px;color:#7f8c8d;">Please contact Hospital Patient Services at +1-800-555-CARE or view your care plan on the Hospital-OS Patient Portal.</p>
+    </div>
+    """
+    
+    html = _html_wrap(
+        header_color="#27AE60",
+        header_icon="🏥",
+        header_title=f"Hospital-OS Care Notification: {title}",
+        header_sub=f"Personalized Clinical Update for {patient_name}",
+        body_html=body
+    )
+    
+    plain = f"""
+Hospital-OS Care Notification: {title}
+{'='*60}
+Patient Name        : {patient_name}
+Notification Details: {message}
+Action Requested    : {action_instructions}
+
+Questions? Contact Hospital Patient Services at +1-800-555-CARE.
+"""
+    return _send_email(subject, html, plain)

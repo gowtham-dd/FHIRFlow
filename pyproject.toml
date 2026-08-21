@@ -38,6 +38,7 @@ dependencies = [
     "deepeval",
     "langchain-ollama",
     "pyaudio>=0.2.14",
+    "redis>=8.1.0",
 ]
 
 [tool.setuptools.packages.find]
