@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 from pii_anonymizer import PIIAnonymizer
 from redis_session_cache import RedisSessionCache
+from ats_guardrails import ATSGuardrails
 import database
 
 load_dotenv(override=True)
@@ -18,6 +19,8 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 class PatientNavigatorAgent:
     """
     Patient-Centric Intelligent Healthcare Operations & Navigation Agent.
+    - ATS Security Shield: Detects and blocks SQL Injection (SQLi) & Prompt Injection jailbreaks.
+    - TTL Response Cache: Caches queries in FastAPI backend with a 300-second (5 minute) TTL window.
     - DB Memory: Pulls real-time doctor duty roster and clinic schedules from SQLite database.
     - Conversational Appointment Booking: Asks for recent medical docs/scans or handles '1st time' visits.
     - Performs non-diagnostic ESI triage (Emergency vs Urgent Care vs OPD vs Self-Care).
@@ -54,8 +57,32 @@ class PatientNavigatorAgent:
     @classmethod
     def navigate_patient(cls, patient_id: str, prompt: str, cash_threshold: float = 100000.0, lang: str = "en") -> Dict[str, Any]:
         """
-        Processes patient inquiry with DB Memory, appointment booking, PII masking, Redis history, ESI triage, and financial threshold logic.
+        Processes patient inquiry with ATS Security Shield, Response TTL Caching, DB Memory, appointment booking, PII masking, Redis history, ESI triage, and financial threshold logic.
         """
+        # 0A. ATS Security Guardrails Check (SQL Injection & Prompt Injection Shield)
+        is_threat, threat_type, reason = ATSGuardrails.inspect_prompt(prompt)
+        if is_threat:
+            threat_label = "SQL Injection" if threat_type == "SQL_INJECTION" else "Prompt Injection"
+            blocked_msg = (
+                f"🛡️ **Security Shield Warning (ATS Guardrail)**:\n"
+                f"Adversarial Threat Blocked! Your query contained a potential **{threat_label}** pattern (`{reason}`) "
+                f"and was intercepted by Hospital-OS Security Policy."
+            )
+            return {
+                "patient_id": patient_id,
+                "response": blocked_msg,
+                "cash_threshold": cash_threshold,
+                "language": lang,
+                "security_flag": True,
+                "threat_type": threat_type,
+                "status": "BLOCKED"
+            }
+
+        # 0B. TTL Response Cache Check (FastAPI 300-second TTL Cache)
+        cached_res, ttl_rem = RedisSessionCache.get_cached_response(patient_id, prompt, lang)
+        if cached_res:
+            return cached_res
+
         # 1. PII Anonymization
         clean_prompt, pii_map = PIIAnonymizer.anonymize_text(prompt)
 
@@ -220,13 +247,19 @@ YOUR CORE RESPONSIBILITIES & CONVERSATIONAL RULES:
         RedisSessionCache.add_message(session_id, "user", prompt, limit=5)
         RedisSessionCache.add_message(session_id, "assistant", ai_response_text, limit=5)
 
-        return {
+        res_payload = {
             "patient_id": patient_id,
             "response": ai_response_text,
             "cash_threshold": cash_threshold,
             "language": lang,
-            "session_turns_cached": len(history) + 1
+            "session_turns_cached": len(history) + 1,
+            "cache_ttl_seconds": RedisSessionCache.DEFAULT_TTL_SECONDS
         }
+
+        # Store in FastAPI Response TTL Cache (300 seconds)
+        RedisSessionCache.set_cached_response(patient_id, prompt, lang, res_payload, ttl_seconds=RedisSessionCache.DEFAULT_TTL_SECONDS)
+
+        return res_payload
 
     @classmethod
     def _fallback_response(cls, prompt: str, cash_threshold: float) -> str:

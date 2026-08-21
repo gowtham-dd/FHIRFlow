@@ -236,12 +236,31 @@ export function getStepsForMode(mode: DemoMode): DemoStepInfo[] {
   return mode === 'PATIENT_DEMO' ? DEMO_STEPS_PATIENT : DEMO_STEPS_ADMIN;
 }
 
+let timerInterval: any = null;
+
+function ensureTimerLoop() {
+  if (typeof window === 'undefined') return;
+  if (!timerInterval) {
+    timerInterval = setInterval(() => {
+      demoEngine.tickTimer();
+    }, 1000);
+  }
+}
+
+function stopTimerLoop() {
+  if (timerInterval) {
+    clearInterval(timerInterval);
+    timerInterval = null;
+  }
+}
+
 export const demoEngine = {
   getState: () => state,
 
   subscribe: (listener: Listener) => {
     listeners.add(listener);
     listener(state);
+    if (state.isActive) ensureTimerLoop();
     return () => {
       listeners.delete(listener);
     };
@@ -258,6 +277,7 @@ export const demoEngine = {
       isExecutingAction: false,
       executingStatusText: undefined
     };
+    ensureTimerLoop();
     notify();
   },
 
@@ -271,6 +291,7 @@ export const demoEngine = {
       isExecutingAction: false,
       executingStatusText: undefined
     };
+    stopTimerLoop();
     notify();
   },
 
@@ -281,6 +302,7 @@ export const demoEngine = {
 
   resumeDemo: () => {
     state = { ...state, isPaused: false };
+    ensureTimerLoop();
     notify();
   },
 
@@ -304,10 +326,12 @@ export const demoEngine = {
         isExecutingAction: false,
         executingStatusText: undefined
       };
+      notify();
     } else {
       state = { ...state, isActive: false, isExecutingAction: false };
+      stopTimerLoop();
+      notify();
     }
-    notify();
   },
 
   setStep: (stepIdx: number) => {

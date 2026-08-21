@@ -20,10 +20,18 @@ interface PatientFloatingChatbotProps {
   lang: PatientLang;
 }
 
+let globalChatMessages: Message[] | null = null;
+let globalChatOpen: boolean = false;
+
 export default function PatientFloatingChatbot({ patientId, cashThreshold, lang }: PatientFloatingChatbotProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpenState] = useState<boolean>(() => globalChatOpen);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const setIsOpen = (open: boolean) => {
+    globalChatOpen = open;
+    setIsOpenState(open);
+  };
   
   // Voice Agent State
   const [isVoiceActive, setIsVoiceActive] = useState(false);
@@ -41,14 +49,27 @@ export default function PatientFloatingChatbot({ patientId, cashThreshold, lang 
   const demo = useDemoEngine();
   const demoExecutedStepRef = useRef<number>(-1);
 
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'm1',
-      sender: 'bot',
-      text: `Hello! I am your AI Healthcare Navigator. I can help guide you to the right clinic, book appointments, analyze medical claim documents, and check your insurance capability.\n\nYour Emergency Cash Threshold is set to ₹${cashThreshold.toLocaleString('en-IN')}. How can I assist you today?`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const [messages, setMessagesState] = useState<Message[]>(() => {
+    if (globalChatMessages && globalChatMessages.length > 0) {
+      return globalChatMessages;
     }
-  ]);
+    return [
+      {
+        id: 'm1',
+        sender: 'bot',
+        text: `Hello! I am your AI Healthcare Navigator. I can help guide you to the right clinic, book appointments, analyze medical claim documents, and check your insurance capability.\n\nYour Emergency Cash Threshold is set to ₹${cashThreshold.toLocaleString('en-IN')}. How can I assist you today?`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ];
+  });
+
+  const setMessages = (updater: React.SetStateAction<Message[]>) => {
+    setMessagesState(prev => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      globalChatMessages = next;
+      return next;
+    });
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -383,7 +404,7 @@ export default function PatientFloatingChatbot({ patientId, cashThreshold, lang 
               <div>
                 <h3 className="text-xs font-bold text-white">{t.chatbotHeader}</h3>
                 <p className="text-[10px] text-zinc-400 flex items-center gap-1">
-                  <ShieldCheck className="h-3 w-3 text-zinc-400" /> PII Protected • Conversational Voice & Claim OCR
+                  <ShieldCheck className="h-3 w-3 text-zinc-400" /> PII Masked • Redis Memory • 300s TTL Cache • ATS Shield
                 </p>
               </div>
             </div>

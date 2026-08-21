@@ -1,0 +1,26 @@
+services:
+  # 1. FastAPI Python Backend
+  - type: web
+    name: fhirflow-backend
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DEEPGRAM_API_KEY
+        sync: false
+
+  # 2. Next.js Frontend
+  - type: web
+    name: fhirflow-frontend
+    env: node
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: fhirflow-backend
+          property: url
