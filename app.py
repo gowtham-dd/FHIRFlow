@@ -27,8 +27,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
-from fastapi import FastAPI, Request, File, UploadFile, HTTPException, status
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import FastAPI, Request, File, UploadFile, HTTPException, status, WebSocket
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
@@ -69,7 +69,7 @@ else:
 
 app = FastAPI(
     title="Healthcare Claims Dashboard",
-    description="Multi-Agent System powered by Groq GPT-OSS-120B & LangGraph",
+    description="Multi-Agent System powered by Google Gemini & LangGraph",
     version="1.0.0"
 )
 
@@ -98,7 +98,7 @@ templates = Jinja2Templates(directory="templates")
 DB_PATH = 'data/claims.db'
 
 # ── Voice response store (in-memory, keyed by workflow_id) ──────────────────
-_voice_responses: dict = {}
+import voice_store  # shared with langgraph_workflow (Agent 5B)
 
 # ── Embeddings cache ──────────────────────────────────────────────────────────
 _EMBEDDINGS_INSTANCE = None
@@ -251,7 +251,7 @@ def log_validation_result(workflow_id: str, claim_id: str, decision: dict):
             tags=["validation", decision.get('decision', '').lower()],
             extra={
                 "workflow_id": workflow_id,
-                "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+                "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
             },
             project_name=LANGSMITH_PROJECT
         )
@@ -470,7 +470,9 @@ async def receive_voice_response(workflow_id: str, request: Request):
     try:
         body = await request.json()
         response = (body.get('response', '') if isinstance(body, dict) else '').upper()
-        _voice_responses[workflow_id] = response
+        if response not in ('YES', 'NO'):
+            raise HTTPException(status_code=400, detail="response must be YES or NO")
+        voice_store.set_decision(workflow_id, response, source='button')
         print(f"📞 Voice response for {workflow_id}: {response}")
         workflow_push_message(workflow_id, 'Patient', f'Response: {response}', 'response')
         
@@ -484,14 +486,16 @@ async def receive_voice_response(workflow_id: str, request: Request):
             )
         
         return {'ok': True, 'response': response}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/workflow/{workflow_id}/voice-response")
 async def poll_voice_response(workflow_id: str):
     """Agent 5B polls this to see if the patient answered via the UI."""
-    resp = _voice_responses.pop(workflow_id, None)
-    return {'response': resp}
+    d = voice_store.peek_decision(workflow_id)
+    return {'response': d['decision'] if d else None}
 
 @app.get("/api/langsmith/status")
 async def langsmith_status():
@@ -1072,7 +1076,7 @@ async def run_test_claim_api():
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            loop.run_until_complete(run_workflow(claim_data))
+            loop.run_until_complete(run_workflow(claim_data, workflow_id))
         except Exception as e:
             print(f"Error in test claim workflow execution: {e}")
         finally:
@@ -1092,9 +1096,51 @@ async def run_test_claim_api():
 
 @app.post("/api/admin/chat")
 async def admin_ai_chat(payload: Dict[str, Any]):
-    """Execute Admin AI Assistant Chatbot using Groq LLM & Redis Memory Cache"""
+    """Execute Admin AI Assistant Chatbot using Gemini & Redis Memory Cache"""
     prompt = payload.get("prompt", "")
     return admin_agents.AdminAiAssistant.process_prompt(prompt)
+
+
+# --- AGENTIC STUDIO (consolidated role-aware assistant) ---
+import studio_agent
+
+@app.get("/api/studio/capabilities")
+async def studio_capabilities(role: str = "ADMIN"):
+    """List the tools the Studio agent can use for a role."""
+    return {"role": role.upper(), "tools": studio_agent.capabilities(role.upper())}
+
+@app.post("/api/studio/chat")
+async def studio_chat(payload: Dict[str, Any]):
+    """
+    Streams Server-Sent Events while Gemini plans and calls Hospital-OS tools.
+    Body: {role, message, history:[{role:'user'|'assistant', text}], context:{patient_id, doctor_id, ...}}
+    """
+    role = str(payload.get("role", "ADMIN")).upper()
+    message = str(payload.get("message", "")).strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Missing message")
+    ctx = {k: str(v) for k, v in (payload.get("context") or {}).items()}
+    ctx["today"] = datetime.now().strftime("%A, %d %B %Y")
+    registry.log_audit_event(agent_id="AgenticStudio", role=role, action="STUDIO_PROMPT",
+                             target_resource="Studio", status="STARTED", reasoning=message[:200])
+    return StreamingResponse(
+        studio_agent.run_studio(role, payload.get("history") or [], message, ctx),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+# --- LIVE VOICE (Gemini Live API) ---
+import voice_live
+
+@app.get("/api/voice/pending")
+async def voice_pending_calls(patient_id: Optional[str] = None):
+    """Calls Agent 5B is waiting to place to a patient (rejected claims)."""
+    return {"calls": voice_store.list_pending(patient_id)}
+
+@app.websocket("/ws/voice/{workflow_id}")
+async def voice_ws(websocket: WebSocket, workflow_id: str, lang: str = "en"):
+    """Realtime patient call: browser PCM16 audio <-> Gemini Live."""
+    await voice_live.handle_voice_socket(websocket, workflow_id, lang)
 
 
 if __name__ == '__main__':

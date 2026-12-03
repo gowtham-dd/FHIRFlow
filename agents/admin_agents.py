@@ -1,7 +1,7 @@
 """
-Admin Micro-Agents Module with LangChain, LangGraph, Groq Integration & Redis Caching
+Admin Micro-Agents Module with LangChain, LangGraph, Gemini Integration & Redis Caching
 Handles Operation Claims Pre-Approval Agent, OT & Bed Resource Optimizer Agent,
-and Natural Language Admin Assistant using Groq LLM (openai/gpt-oss-120b)
+and Natural Language Admin Assistant using Gemini
 and Redis Memory Cache for instant query responses.
 """
 
@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Dict, List, Any, Optional, TypedDict
 
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from llm_provider import get_llm, model_label
 from langchain_core.messages import SystemMessage, HumanMessage
 
 import database
@@ -34,13 +34,8 @@ load_dotenv(override=True)
 logger = logging.getLogger("admin_agents")
 
 
-# Initialize Groq LLM
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip('"').strip("'")
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
-    temperature=0.1,
-    groq_api_key=GROQ_API_KEY
-) if GROQ_API_KEY else None
+# Initialize Gemini
+llm = get_llm(temperature=0.1)
 
 
 # --- REDIS MEMORY CACHE MANAGER ---
@@ -146,9 +141,9 @@ class OperationClaimsAgent:
                 usr_msg = HumanMessage(content=f"Operation Claims: {json.dumps(filtered_op_claims)}")
                 res = llm.invoke([sys_msg, usr_msg])
                 agent_summary = res.content
-                plan_logs.append(f"Groq LLM (openai/gpt-oss-120b) Reasoning: {agent_summary}")
+                plan_logs.append(f"{model_label()} Reasoning: {agent_summary}")
             except Exception as e:
-                logger.warning(f"Groq LLM call fallback: {e}")
+                logger.warning(f"LLM call fallback: {e}")
 
         act_logs = [
             f"Updated Pre-Op Claim clearances in Admin Command Hub.",
@@ -206,9 +201,9 @@ class OtBedOptimizerAgent:
                 usr_msg = HumanMessage(content=f"Bed Occupancy: {occupancy_rate}%, Available Beds: {capacity['available_beds']}. OT Utilization: {ot_utilization}%, Available OTs: {capacity['available_ots']}. Pending Requests: {len(ot_requests)}.")
                 res = llm.invoke([sys_msg, usr_msg])
                 recommendation = res.content
-                plan_logs.append(f"Groq LLM (openai/gpt-oss-120b) Strategy: {recommendation}")
+                plan_logs.append(f"{model_label()} Strategy: {recommendation}")
             except Exception as e:
-                logger.warning(f"Groq LLM call fallback: {e}")
+                logger.warning(f"LLM call fallback: {e}")
 
         act_logs = [
             "Pushed live capacity optimization stats to Admin Command Center.",
@@ -237,7 +232,7 @@ class OtBedOptimizerAgent:
 # --- 3. ADMIN AI ASSISTANT CHATBOT WITH REDIS MEMORY ---
 
 class AdminAiAssistant:
-    """Natural Language Assistant for Hospital Admin using Groq LLM & Redis Memory Cache"""
+    """Natural Language Assistant for Hospital Admin using Gemini & Redis Memory Cache"""
 
     @staticmethod
     def process_prompt(prompt: str) -> Dict[str, Any]:

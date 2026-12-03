@@ -57,7 +57,7 @@ export default function PatientInsuranceWidget({
   ];
 
   return (
-    <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-6 text-zinc-900">
+    <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-card space-y-6 text-zinc-900">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-100 pb-4">
         <div className="flex items-center gap-3">
@@ -92,7 +92,7 @@ export default function PatientInsuranceWidget({
 
         <div className="w-full h-2.5 bg-zinc-200 rounded-full overflow-hidden">
           <div
-            className="h-full bg-zinc-900 transition-all duration-500 rounded-full"
+            className="h-full bg-brand-600 transition-all duration-500 rounded-full"
             style={{ width: `${percentUsed}%` }}
           />
         </div>
@@ -105,7 +105,7 @@ export default function PatientInsuranceWidget({
 
       {/* Side-by-Side Scheme Comparison Cards */}
       <div className="space-y-3">
-        <h4 className="text-xs font-bold text-zinc-900 flex items-center gap-2 uppercase tracking-wider">
+        <h4 className="text-xs font-bold text-zinc-900 flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-zinc-600" />
           <span>{t.betterSchemesTitle}</span>
         </h4>
@@ -121,11 +121,11 @@ export default function PatientInsuranceWidget({
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border border-zinc-200 bg-zinc-100 text-zinc-700">
+                <span className="text-xs font-semibold px-2 py-0.5 rounded border border-zinc-200 bg-zinc-100 text-zinc-700">
                   {scheme.type}
                 </span>
                 {scheme.status === 'ACTIVE' && (
-                  <span className="flex items-center gap-1 text-[10px] font-semibold text-zinc-800">
+                  <span className="flex items-center gap-1 text-xs font-semibold text-zinc-800">
                     <CheckCircle2 className="h-3 w-3 text-zinc-700" /> Active Scheme
                   </span>
                 )}

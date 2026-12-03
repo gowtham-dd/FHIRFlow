@@ -387,14 +387,15 @@ All sensitive agent executions call `log_audit_event()`, inserting records into 
 - Python 3.10+
 - Node.js 18+ & `npm`
 - `uv` package manager (`pip install uv`)
-- `portaudio` system library (macOS: `brew install portaudio`, Ubuntu: `sudo apt-get install portaudio19-dev`)
+- A Google Gemini API key (https://aistudio.google.com) — used for all agents, the Agentic Studio and the live voice call
 
 ### 2. Environment Variables (.env)
 ```env
-GROQ_API_KEY=gsk_...
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-3.5-flash                      # text + tool calling (optional override)
+GEMINI_LIVE_MODEL=gemini-3.1-flash-live-preview    # realtime voice (optional override)
+VOICE_CALL_TIMEOUT=300                             # seconds Agent 5B waits for the patient
 PINECONE_API_KEY=pcsk_...
-DEEPGRAM_STT_KEY=...
-DEEPGRAM_TTS_KEY=...
 
 # Email Ticketing
 TICKET_EMAIL_FROM=claims-system@yourorg.com
@@ -417,3 +418,8 @@ npm install
 npm run dev
 ```
 *(Open `http://localhost:3000` to view the Hospital-OS role gateway)*
+
+### 4. What changed in the UI (Dec 2026)
+- **Agentic Studio** (`studio_agent.py`, `POST /api/studio/chat`, streamed as SSE) is the home screen of every role. Gemini plans and calls role-scoped tools that wrap the existing REST endpoints. For patients the patient id is fixed by the server.
+- **Live voice** (`voice_live.py`, `WS /ws/voice/{workflow_id}`): when Agent 4 rejects a claim, Agent 5B rings the Patient portal. The patient talks to the Gemini Live API in real time, and the model records YES/NO through a tool call, which resumes the LangGraph workflow (`voice_store.py`). The patient can also answer with on-screen buttons. If nobody answers within `VOICE_CALL_TIMEOUT`, the claim is escalated, not auto-corrected.
+- The auto-demo mode and the per-role floating chatbots were removed.

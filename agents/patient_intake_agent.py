@@ -1,6 +1,6 @@
 """
 Patient Intake Agent for Hospital-OS
-Parses nurse paper intake notes, scanned forms, PDFs, or plain text using Groq LLM (openai/gpt-oss-120b)
+Parses nurse paper intake notes, scanned forms, PDFs, or plain text using Gemini
 Extracts structured patient demographics, vitals, and admission diagnoses, populating SQLite DB & Event Bus.
 """
 
@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 from dotenv import load_dotenv
 
-from langchain_groq import ChatGroq
+from llm_provider import get_llm
 from langchain_core.messages import SystemMessage, HumanMessage
 
 import database
@@ -22,12 +22,7 @@ import registry
 load_dotenv(override=True)
 logger = logging.getLogger("patient_intake_agent")
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip('"').strip("'")
-llm = ChatGroq(
-    model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-    temperature=0.1,
-    groq_api_key=GROQ_API_KEY
-) if GROQ_API_KEY else None
+llm = get_llm(temperature=0.1)
 
 class PatientIntakeAgent:
     """
@@ -38,7 +33,7 @@ class PatientIntakeAgent:
     @staticmethod
     def parse_intake_document(document_text: str, source_filename: str = "Nurse_Intake_Note.txt") -> Dict[str, Any]:
         """
-        Parses unstructured paper/intake note using Groq LLM into structured patient fields.
+        Parses unstructured paper/intake note using Gemini into structured patient fields.
         """
         logger.info(f"📄 Ingesting intake document: {source_filename} ({len(document_text)} characters)")
         
@@ -93,7 +88,7 @@ Do not add markdown backticks or commentary."""
                 extracted = json.loads(raw_json_str)
                 default_extracted.update(extracted)
             except Exception as e:
-                logger.warning(f"Groq LLM intake parsing warning: {e}. Falling back to default extraction.")
+                logger.warning(f"Gemini intake parsing warning: {e}. Falling back to default extraction.")
                 
         # Generate patient ID
         p_id = f"pat_{datetime.now().strftime('%Y%m%d%H%M%S')}"

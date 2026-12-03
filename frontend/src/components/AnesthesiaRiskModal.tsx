@@ -39,7 +39,7 @@ export default function AnesthesiaRiskModal({
       <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-7 shadow-2xl space-y-6 text-zinc-900">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
               <Stethoscope className="h-5 w-5" />
             </div>
             <div>
@@ -70,7 +70,7 @@ export default function AnesthesiaRiskModal({
             <select
               value={asaClass}
               onChange={(e) => setAsaClass(e.target.value)}
-              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-semibold text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-semibold text-zinc-900 focus:bg-white focus:outline-none focus:border-brand-400 shadow-sm"
             >
               <option value="ASA_I">ASA Class I — Normal Healthy Patient</option>
               <option value="ASA_II">ASA Class II — Patient with Mild Systemic Disease (Controlled HTN/Diabetes)</option>
@@ -85,7 +85,7 @@ export default function AnesthesiaRiskModal({
               <select
                 value={mallampati}
                 onChange={(e) => setMallampati(e.target.value)}
-                className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-semibold text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-semibold text-zinc-900 focus:bg-white focus:outline-none focus:border-brand-400 shadow-sm"
               >
                 <option value="Class I">Class I — Full Visibility</option>
                 <option value="Class II">Class II — Partial Visibility</option>
@@ -99,7 +99,7 @@ export default function AnesthesiaRiskModal({
               <select
                 value={cardiacRisk}
                 onChange={(e) => setCardiacRisk(e.target.value)}
-                className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-semibold text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-semibold text-zinc-900 focus:bg-white focus:outline-none focus:border-brand-400 shadow-sm"
               >
                 <option value="Low Risk (< 0.9%)">Low Risk (&lt; 0.9% Complications)</option>
                 <option value="Moderate Risk (1.3%)">Moderate Risk (1.3%)</option>
@@ -114,7 +114,7 @@ export default function AnesthesiaRiskModal({
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-normal text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-normal text-zinc-900 focus:bg-white focus:outline-none focus:border-brand-400 shadow-sm"
             />
           </div>
 
@@ -128,7 +128,7 @@ export default function AnesthesiaRiskModal({
             </button>
             <button
               type="submit"
-              className="flex items-center gap-2 rounded-lg bg-zinc-900 px-5 py-2 font-semibold text-white shadow-sm hover:bg-zinc-800 transition"
+              className="flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-2 font-semibold text-white shadow-sm hover:bg-brand-700 transition"
             >
               <ShieldCheck className="h-4 w-4" />
               <span>Save & Clear Risk Assessment</span>

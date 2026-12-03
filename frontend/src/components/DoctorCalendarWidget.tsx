@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Plus, X, Check, FileText, User, Sparkles, AlertCircle, CheckCircle2, ExternalLink } from 'lucide-react';
 import { Surgery, bookSurgeryApi } from '@/lib/api';
-import { useDemoEngine } from '@/lib/demoEngine';
 
 interface CustomBlock {
   dayIdx: number;
@@ -33,34 +32,6 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
 
   // Inspection Dialog Box Modal State for Selected Appointment
   const [selectedSurgery, setSelectedSurgery] = useState<Surgery | null>(null);
-
-  // Demo Engine Integration for Step 3 (Doctor Calendar Modal Inspection)
-  const demo = useDemoEngine();
-
-  useEffect(() => {
-    if (demo.isActive && demo.demoMode === 'PATIENT_DEMO' && demo.currentStepIndex === 2) {
-      const aug23Surgery = surgeries.find(s => (s.scheduled_time || '').includes('Aug 23') || (s.scheduled_time || '').includes('23rd'));
-      if (aug23Surgery) {
-        setSelectedSurgery(aug23Surgery);
-      } else {
-        setSelectedSurgery({
-          id: 'SURG_AUG23_DEMO',
-          doctor_id: 'DOC001',
-          doctor_name: 'Dr. Sarah Jenkins',
-          patient_id: 'pat001',
-          patient_name: 'Robert Johnson',
-          procedure_name: 'Cardiology Consultation',
-          operating_theater: 'OPD Clinic 3',
-          scheduled_time: 'Aug 23 at 10:00 AM',
-          duration_mins: 45,
-          patient_notes: 'First Time Patient — Severe headache, sore throat, and vomiting sensation',
-          is_first_time: 1,
-          readiness_score: 95,
-          status: 'SCHEDULED'
-        });
-      }
-    }
-  }, [demo.isActive, demo.demoMode, demo.currentStepIndex, surgeries]);
 
   const handleAddBlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,7 +115,7 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
   };
 
   return (
-    <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-6 text-zinc-900">
+    <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-card space-y-6 text-zinc-900">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-4">
         <div>
           <h3 className="text-base font-bold text-zinc-900 flex items-center gap-2">
@@ -163,7 +134,7 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
 
           <button
             onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-zinc-800 transition active:scale-95"
+            className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-brand-700 transition active:scale-95"
           >
             <Plus className="h-4 w-4" />
             <span>Add Personal / Surgery Block</span>
@@ -182,13 +153,13 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
             <div
               key={idx}
               className={`rounded-xl border p-3.5 space-y-2.5 flex flex-col justify-between min-h-[200px] ${
-                isToday ? 'border-zinc-900 bg-white ring-1 ring-zinc-900 shadow-xs' : 'border-zinc-200 bg-zinc-50/60'
+                isToday ? 'border-brand-600 bg-white ring-1 ring-brand-500 shadow-xs' : 'border-zinc-200 bg-zinc-50/60'
               }`}
             >
               <div>
                 <div className="flex items-center justify-between border-b border-zinc-200/80 pb-1.5">
                   <span className="text-xs font-bold text-zinc-900">{day.split(' ')[0]}</span>
-                  <span className="text-[10px] font-medium text-zinc-500">{day.split(' ')[1]}</span>
+                  <span className="text-xs font-medium text-zinc-500">{day.split(' ').slice(1).join(' ').replace(/[()]/g, '')}</span>
                 </div>
 
                 <div className="mt-2 space-y-2">
@@ -197,14 +168,14 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
                     <div
                       key={s.id}
                       onClick={() => setSelectedSurgery(s)}
-                      className="group rounded-lg bg-white border border-zinc-200 p-2.5 text-xs space-y-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-zinc-900 transition cursor-pointer"
+                      className="group rounded-lg bg-white border border-zinc-200 p-2.5 text-xs space-y-1.5 shadow-sm hover:border-brand-300 transition cursor-pointer"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 uppercase">
+                        <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 uppercase">
                           {s.operating_theater}
                         </span>
                         {(s.document_filename || s.document_summary) && (
-                          <span className="flex items-center gap-0.5 text-[9px] font-semibold text-zinc-900 bg-zinc-100 px-1 py-0.5 rounded border border-zinc-200">
+                          <span className="flex items-center gap-0.5 text-xs font-semibold text-zinc-900 bg-zinc-100 px-1 py-0.5 rounded border border-zinc-200">
                             <FileText className="h-2.5 w-2.5" /> PDF
                           </span>
                         )}
@@ -212,12 +183,12 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
 
                       <div>
                         <p className="font-bold text-zinc-900 leading-tight group-hover:text-zinc-800">{s.procedure_name}</p>
-                        <p className="text-[10px] text-zinc-500 font-medium">Patient: {s.patient_name}</p>
+                        <p className="text-xs text-zinc-500 font-medium">Patient: {s.patient_name}</p>
                       </div>
 
-                      <div className="flex items-center justify-between text-[10px] text-zinc-500 border-t border-zinc-100 pt-1">
+                      <div className="flex items-center justify-between text-xs text-zinc-500 border-t border-zinc-100 pt-1">
                         <span>{s.scheduled_time}</span>
-                        <span className="text-[9px] font-bold text-zinc-900 underline group-hover:no-underline">Open Summary →</span>
+                        <span className="text-xs font-bold text-zinc-900 underline group-hover:no-underline">Open Summary →</span>
                       </div>
                     </div>
                   ))}
@@ -229,10 +200,10 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
                       className={`rounded-lg border p-2 text-xs space-y-0.5 ${
                         b.type === 'PERSONAL'
                           ? 'bg-zinc-100 border-zinc-200 text-zinc-800'
-                          : 'bg-zinc-900 border-zinc-900 text-white font-semibold'
+                          : 'bg-brand-600 border-brand-600 text-white font-semibold'
                       }`}
                     >
-                      <span className="text-[10px] font-bold">{b.time}</span>
+                      <span className="text-xs font-bold">{b.time}</span>
                       <p className="font-bold leading-tight">{b.title}</p>
                     </div>
                   ))}
@@ -248,8 +219,8 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
                   setSelectedDayIdx(idx);
                   setShowAddModal(true);
                 }}
-                className={`text-[10px] font-semibold py-1 px-2 rounded-md text-center transition ${
-                  isToday ? 'bg-zinc-900 text-white' : 'bg-zinc-200/80 text-zinc-700 hover:bg-zinc-300 hover:text-zinc-900'
+                className={`text-xs font-semibold py-1 px-2 rounded-md text-center transition ${
+                  isToday ? 'bg-brand-600 text-white' : 'bg-zinc-200/80 text-zinc-700 hover:bg-zinc-300 hover:text-zinc-900'
                 }`}
               >
                 {isToday ? 'TODAY' : '+ Add Block'}
@@ -266,13 +237,13 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
             {/* Header */}
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white font-bold shadow-sm">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white font-bold shadow-sm">
                   <User className="h-5 w-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-zinc-900 flex items-center gap-2">
                     {selectedSurgery.patient_name}
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 border border-zinc-200 uppercase">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 border border-zinc-200 uppercase">
                       {selectedSurgery.patient_id || 'pat001'}
                     </span>
                   </h3>
@@ -290,7 +261,7 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
 
             {/* Status Badges */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold px-3 py-1 rounded-md bg-zinc-900 text-white">
+              <span className="font-semibold px-3 py-1 rounded-md bg-brand-600 text-white">
                 {selectedSurgery.procedure_name}
               </span>
               <span className="font-semibold px-3 py-1 rounded-md bg-zinc-100 text-zinc-800 border border-zinc-200">
@@ -303,10 +274,10 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
 
             {/* Patient Visit Description / Notes */}
             <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-2 text-xs">
-              <h4 className="font-bold text-zinc-900 uppercase tracking-wider text-[10px]">Patient Visit Description & Notes</h4>
+              <h4 className="font-bold text-zinc-900 text-xs">Patient Visit Description & Notes</h4>
               {selectedSurgery.is_first_time === 1 || selectedSurgery.patient_notes?.includes('First Time') ? (
                 <div className="flex items-center gap-2 text-zinc-800 font-medium">
-                  <span className="px-2 py-0.5 rounded bg-zinc-200 text-[10px] font-bold text-zinc-800">1ST TIME PATIENT</span>
+                  <span className="px-2 py-0.5 rounded bg-zinc-200 text-xs font-bold text-zinc-800">1ST TIME PATIENT</span>
                   <p>First-time visiting patient. No prior medical history or document submitted.</p>
                 </div>
               ) : (
@@ -318,7 +289,7 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
 
             {/* Submitted Document & AI Summary Section */}
             <div className="space-y-2 text-xs">
-              <h4 className="font-bold text-zinc-900 uppercase tracking-wider text-[10px]">Submitted Medical Document & AI Summary</h4>
+              <h4 className="font-bold text-zinc-900 text-xs">Submitted Medical Document & AI Summary</h4>
 
               {selectedSurgery.document_summary || selectedSurgery.document_filename ? (
                 <div className="rounded-xl border border-zinc-300 bg-white p-4 space-y-3 shadow-xs">
@@ -327,13 +298,13 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
                       <FileText className="h-4 w-4 text-zinc-800" />
                       <span>{selectedSurgery.document_filename || 'Patient_Medical_Report.pdf'}</span>
                     </div>
-                    <span className="text-[10px] font-semibold text-zinc-600 bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200">
+                    <span className="text-xs font-semibold text-zinc-600 bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200">
                       ATTACHED PDF / REPORT
                     </span>
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">AI Extracted Summary</span>
+                    <span className="text-xs font-semibold text-zinc-500">AI Extracted Summary</span>
                     <p className="text-zinc-800 font-medium leading-relaxed bg-zinc-50 p-3 rounded-lg border border-zinc-200/80">
                       {selectedSurgery.document_summary || 'Normal Sinus Rhythm on ECG. Hemodynamic vitals verified. Pre-Op Troponin < 0.01 ng/mL.'}
                     </p>
@@ -351,7 +322,7 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
             <div className="pt-2 border-t border-zinc-100 flex justify-end gap-2">
               <button
                 onClick={() => setSelectedSurgery(null)}
-                className="rounded-lg bg-zinc-900 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-zinc-800 transition"
+                className="rounded-lg bg-brand-600 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-brand-700 transition"
               >
                 Close Summary
               </button>
@@ -430,7 +401,7 @@ export default function DoctorCalendarWidget({ surgeries, doctorScheduleText, on
                 </button>
                 <button
                   type="submit"
-                  className="flex items-center gap-1.5 rounded-lg bg-zinc-900 px-5 py-2 font-semibold text-white shadow-sm hover:bg-zinc-800"
+                  className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-5 py-2 font-semibold text-white shadow-sm hover:bg-brand-700"
                 >
                   <Check className="h-4 w-4" />
                   <span>Save Schedule Block</span>

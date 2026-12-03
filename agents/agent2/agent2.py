@@ -1,5 +1,5 @@
 """
-AGENT 2: RAG Policy Change Detector (Groq Optimized)
+AGENT 2: RAG Policy Change Detector (Gemini)
 Purpose: Compare new policy PDFs with existing Pinecone vectors to extract structured changes
 """
 
@@ -21,7 +21,7 @@ except Exception as _e:
     Pinecone = None
     PineconeVectorStore = None
 
-from langchain_groq import ChatGroq
+from llm_provider import require_llm
 
 try:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -62,7 +62,7 @@ load_dotenv(override=True)
 class PolicyChangeDetector:
     """
     Detects policy changes by comparing new PDFs with existing Pinecone vectors
-    Uses Groq for ultra-fast Llama 3 inference
+    Uses Google Gemini
     """
     
     def __init__(self, pinecone_index_name: str = "fhirdb"):
@@ -84,20 +84,8 @@ class PolicyChangeDetector:
             embedding=self.embeddings
         )
         
-        # Initialize Groq with GPT-OSS-120B
-        groq_api_key = os.getenv("GROQ_API_KEY")
-        if not groq_api_key:
-            raise ValueError("GROQ_API_KEY not found in environment variables")
-        
-        model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-        self.llm = ChatGroq(
-            api_key=groq_api_key,
-            model=model_name,
-            temperature=0.1,
-            max_tokens=2000,
-            timeout=30,
-            max_retries=2
-        )
+        # Initialize Gemini
+        self.llm = require_llm(temperature=0.1, max_tokens=2000)
         
         # Setup prompts
         self.setup_prompts()
@@ -188,9 +176,9 @@ Summary:""",
             return []
     
     def extract_policy_code(self, policy_text: str) -> str:
-        """Extract policy code using Groq LLM"""
+        """Extract policy code using Gemini"""
         try:
-            # Use Groq for fast extraction
+            # Use Gemini for extraction
             response = self.llm.invoke(
                 self.code_extraction_prompt.format(policy_text=policy_text[:1500])
             )
@@ -274,7 +262,7 @@ Summary:""",
     
     def detect_changes(self, new_policy_text: str, old_policy_text: str) -> List[Dict]:
         """
-        Use Groq LLM to detect structured changes between old and new policy
+        Use Gemini to detect structured changes between old and new policy
         """
         try:
             # Truncate if too long
@@ -437,7 +425,7 @@ Summary:""",
         """
         Main execution: process all new policies and detect changes
         """
-        logger.info("Starting Agent 2: RAG Policy Change Detector (Groq Optimized)")
+        logger.info("Starting Agent 2: RAG Policy Change Detector (Gemini)")
         
         # Load policies from Agent 1
         new_policies = self.load_new_policies(agent1_input_file)
@@ -463,7 +451,7 @@ Summary:""",
         Format changes for Agent 3 (FHIR Batch Updater)
         """
         print("\n" + "="*60)
-        print("🚀 AGENT 2 OUTPUT: Policy Changes Detected (Groq + GPT-OSS-120B)")
+        print("🚀 AGENT 2 OUTPUT: Policy Changes Detected (Gemini)")
         print("="*60)
         
         if not changes:
@@ -522,13 +510,13 @@ def main():
     print("\n🔍 Checking environment...")
     
     # Check for required API keys
-    groq_key = os.getenv("GROQ_API_KEY")
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     pinecone_key = os.getenv("PINECONE_API_KEY")
     
-    if not groq_key:
-        logger.error("GROQ_API_KEY not found")
-        print("\n❌ GROQ_API_KEY not set. Please add to .env file:")
-        print("GROQ_API_KEY=your_api_key_here")
+    if not gemini_key:
+        logger.error("GEMINI_API_KEY not found")
+        print("\n❌ GEMINI_API_KEY not set. Please add to .env file:")
+        print("GEMINI_API_KEY=your_api_key_here")
         return
     
     if not pinecone_key:
@@ -545,7 +533,7 @@ def main():
         
         # Structured output for downstream agents
         result = {
-            "agent": "policy_change_detector_groq",
+            "agent": "policy_change_detector_gemini",
             "timestamp": datetime.now().isoformat(),
             "changes_detected": len(changes),
             "high_impact_count": len([c for c in changes if c.get('impact') == 'high']),

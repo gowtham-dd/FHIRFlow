@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fhirflow"
 version = "0.1.0"
-description = "Healthcare Claims Multi-Agent System powered by Groq GPT-OSS-120B, LangGraph, Deepgram, Pinecone, and FHIR"
+description = "Healthcare Claims Multi-Agent System powered by Google Gemini (incl. Gemini Live voice), LangGraph, Pinecone, and FHIR"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -16,13 +16,12 @@ dependencies = [
     "langchain",
     "langchain-core",
     "langchain-community",
-    "langchain-groq",
+    "langchain-google-genai",
+    "google-genai",
     "langchain-pinecone",
     "langchain-text-splitters",
-    "groq",
     "langgraph",
     "pinecone",
-    "deepgram-sdk",
     "pydub",
     "fastapi",
     "uvicorn",
@@ -37,7 +36,6 @@ dependencies = [
     "langsmith",
     "deepeval",
     "langchain-ollama",
-    "pyaudio>=0.2.14",
     "redis>=8.1.0",
 ]
 

@@ -1,6 +1,6 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:5000';
 
-function getApiBaseUrl(): string {
+export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
     return `http://${window.location.hostname}:5000`;
@@ -884,3 +884,64 @@ export async function sendPatientChatPrompt(patientId: string, message: string, 
   };
 }
 
+
+// ── Live voice calls (Gemini Live API via /ws/voice) ───────────────────────
+export interface PendingVoiceCall {
+  workflow_id: string;
+  claim_id?: string;
+  patient_id?: string;
+  patient_name?: string;
+  procedure_code?: string;
+  reasoning?: string;
+  suggested_alternatives?: unknown[];
+  ticket_id?: string;
+  requested_at?: string;
+  status?: string;
+}
+
+export async function fetchPendingVoiceCalls(patientId?: string): Promise<PendingVoiceCall[]> {
+  try {
+    const q = patientId ? `?patient_id=${encodeURIComponent(patientId)}` : '';
+    const res = await fetch(`${getApiBaseUrl()}/api/voice/pending${q}`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.calls || [];
+  } catch {
+    return [];
+  }
+}
+
+export function voiceSocketUrl(workflowId: string, lang: string = 'en'): string {
+  const base = getApiBaseUrl().replace(/^http/, 'ws');
+  return `${base}/ws/voice/${encodeURIComponent(workflowId)}?lang=${encodeURIComponent(lang)}`;
+}
+
+export interface AuditEvent {
+  id: number;
+  agent_id: string;
+  role: string;
+  action: string;
+  target_resource: string;
+  status: string;
+  reasoning?: string;
+  timestamp: string;
+}
+
+export async function fetchAuditTrail(limit: number = 40): Promise<AuditEvent[]> {
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/api/audit-trail?limit=${limit}`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.audit_events || [];
+  } catch {
+    return [];
+  }
+}
+
+export interface HospitalEvent {
+  id: number;
+  event_type: string;
+  payload: Record<string, unknown>;
+  source_agent: string;
+  timestamp: string;
+}

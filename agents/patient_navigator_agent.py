@@ -13,8 +13,10 @@ import database
 load_dotenv(override=True)
 logger = logging.getLogger("PatientNavigatorAgent")
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip('"').strip("'")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+from llm_provider import get_llm
+from langchain_core.messages import SystemMessage, HumanMessage
+
+_llm = get_llm(temperature=0.3, max_tokens=600)
 
 class PatientNavigatorAgent:
     """
@@ -206,35 +208,18 @@ YOUR CORE RESPONSIBILITIES & CONVERSATIONAL RULES:
 7. Target Language: {lang.upper()} (Be conversational, intelligent, and helpful).
 """
 
-        messages_payload = [
-            {"role": "system", "content": system_instruction}
-        ]
+        system_text = system_instruction
         if history_context:
-            messages_payload.append({"role": "system", "content": f"RECENT CHAT HISTORY:\n{history_context}"})
-            
-        messages_payload.append({"role": "user", "content": clean_prompt})
+            system_text += f"\n\nRECENT CHAT HISTORY:\n{history_context}"
 
         ai_response_text = ""
         try:
-            url = "https://api.groq.com/openai/v1/chat/completions"
-            headers = {
-                "Authorization": f"Bearer {GROQ_API_KEY}",
-                "Content-Type": "application/json"
-            }
-            data = {
-                "model": GROQ_MODEL,
-                "messages": messages_payload,
-                "temperature": 0.3,
-                "max_tokens": 600
-            }
-            res = requests.post(url, headers=headers, json=data, timeout=12)
-            if res.status_code == 200:
-                resp_json = res.json()
-                ai_response_text = resp_json["choices"][0]["message"]["content"]
-            else:
-                ai_response_text = cls._fallback_response(clean_prompt, cash_threshold)
+            if _llm is None:
+                raise RuntimeError("Gemini not configured")
+            res = _llm.invoke([SystemMessage(content=system_text), HumanMessage(content=clean_prompt)])
+            ai_response_text = res.content or cls._fallback_response(clean_prompt, cash_threshold)
         except Exception as e:
-            logger.error(f"Error calling Groq API for Patient Navigator: {e}")
+            logger.error(f"Error calling Gemini for Patient Navigator: {e}")
             ai_response_text = cls._fallback_response(clean_prompt, cash_threshold)
 
         # Restore any PII tokens

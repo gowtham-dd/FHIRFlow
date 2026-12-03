@@ -11,7 +11,7 @@ export default function DoctorAnalyticsGraphs() {
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-zinc-900">
       
       {/* 1. Monthly Surgical Cases Completed Bar Graph */}
-      <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4">
+      <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-card space-y-4">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
           <div>
             <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
@@ -31,14 +31,14 @@ export default function DoctorAnalyticsGraphs() {
             const heightPercent = (val / 30) * 100;
             return (
               <div key={idx} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
-                <span className="text-[10px] font-bold text-zinc-700">{val}</span>
+                <span className="text-xs font-bold text-zinc-700">{val}</span>
                 <div className="w-full bg-zinc-100 rounded-lg overflow-hidden p-0.5 border border-zinc-200/60 h-full flex items-end">
                   <div
-                    className="w-full rounded-md bg-zinc-900 transition-all duration-500"
+                    className="w-full rounded-md bg-brand-600 transition-all duration-500"
                     style={{ height: `${heightPercent}%` }}
                   />
                 </div>
-                <span className="text-[10px] font-semibold text-zinc-500">{months[idx]}</span>
+                <span className="text-xs font-semibold text-zinc-500">{months[idx]}</span>
               </div>
             );
           })}
@@ -46,7 +46,7 @@ export default function DoctorAnalyticsGraphs() {
       </div>
 
       {/* 2. Readiness Pass Rate & Turnaround */}
-      <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-4 flex flex-col justify-between">
+      <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-card space-y-4 flex flex-col justify-between">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
           <div>
             <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
@@ -67,7 +67,7 @@ export default function DoctorAnalyticsGraphs() {
               <span className="text-zinc-900 font-bold">96.4%</span>
             </div>
             <div className="h-2.5 w-full rounded-full bg-zinc-100 border border-zinc-200 overflow-hidden">
-              <div className="h-full rounded-full bg-zinc-900 w-[96.4%]" />
+              <div className="h-full rounded-full bg-brand-600 w-[96.4%]" />
             </div>
           </div>
 
@@ -77,7 +77,7 @@ export default function DoctorAnalyticsGraphs() {
               <span className="text-zinc-900 font-bold">98.1%</span>
             </div>
             <div className="h-2.5 w-full rounded-full bg-zinc-100 border border-zinc-200 overflow-hidden">
-              <div className="h-full rounded-full bg-zinc-900 w-[98.1%]" />
+              <div className="h-full rounded-full bg-brand-600 w-[98.1%]" />
             </div>
           </div>
         </div>

@@ -7,7 +7,7 @@ Fixed version — key changes:
   4. Circular import eliminated (no 'from app import ...' inside nodes)
   5. route_after_validation safe when validation_result is empty
   6. create_ticket defined locally, no re-export wrapper needed
-  7. VoiceAgent() not instantiated (avoids Deepgram key crash on import)
+  7. Agent 5B voice runs over Gemini Live in the browser (voice_live.py); the node waits on voice_store
 """
 
 import os
@@ -38,8 +38,8 @@ from agents.agent3.agent3 import FHIRProcedureUpdater
 from agents.agent4.agent4 import ClaimsValidator
 from agents.agent5.agent5a import Agent5A_ApprovalRouter
 from ticket_notifier import raise_ticket, close_ticket
-# NOTE: VoiceAgent (agent5b) is NOT imported here to avoid Deepgram key crash;
-#       the workflow handles voice interaction via HTTP polling instead.
+# NOTE: Agent 5B no longer uses server-side Deepgram/PyAudio. The live call is a
+#       Gemini Live session between the patient browser and voice_live.py.
 
 DB_PATH = 'data/claims.db'
 
@@ -307,7 +307,7 @@ def agent4_validator(state: AgentState) -> AgentState:
         validator = ClaimsValidator(DB_PATH)
         state = add_message(state, 'Agent 4', f"Fetching patient {state['patient_id']} records…", 'running')
         time.sleep(0.5)
-        state = add_message(state, 'Agent 4', 'Sending to Groq LLM for analysis…', 'running')
+        state = add_message(state, 'Agent 4', 'Sending to Gemini for analysis…', 'running')
         time.sleep(1)
 
         decision = validator.validate_claim(state['claim_data'])
@@ -361,74 +361,37 @@ def agent5a_approval(state: AgentState) -> AgentState:
     return state
 
 
-def _run_voice_agent_in_thread(claim: dict) -> str:
+VOICE_CALL_TIMEOUT = int(os.getenv('VOICE_CALL_TIMEOUT', '300'))
+
+
+def _wait_for_live_call(workflow_id: str, claim: dict) -> dict:
     """
-    Run VoiceAgent (which uses asyncio internally) in a brand-new thread
-    with its own isolated event loop.
+    Ring the patient's portal and block this worker thread until the patient
+    decides on the Gemini Live voice call (or the fallback YES/NO buttons).
 
-    Why a separate thread?
-    ─────────────────────────────────────────────────────────────────────
-    LangGraph runs the workflow via  `await workflow.ainvoke(...)` which
-    means there is ALREADY a running event loop on the current thread.
-    VoiceAgent.speak() and run_flux() both call `await ...` and
-    `asyncio.gather(...)`.  You cannot call `asyncio.run()` from inside
-    a running loop — it raises "This event loop is already running."
-    And you cannot schedule the coroutines on the outer loop because
-    PyAudio's blocking reads would starve it.
-
-    Solution: spin up a dedicated daemon thread, create a *fresh* event
-    loop inside it (`asyncio.new_event_loop`), run the VoiceAgent there
-    to completion, then hand the result back via a plain dict.
-
-    Returns 'YES' or 'NO'.
+    Returns {"decision": "YES"|"NO"|"NO_ANSWER", "notes": str, "source": str}.
     """
-    import threading
-    result_box = {'intent': None, 'error': None}
-    done_event = threading.Event()
-
-    def thread_main():
-        # Fresh loop — completely isolated from Flask/LangGraph
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            from agents.agent5.agent5b import VoiceAgent
-            agent = VoiceAgent()
-
-            async def run():
-                # Speak the intro (real Deepgram TTS → PyAudio playback)
-                claim_id = claim.get('claim_id', claim.get('id', 'unknown'))
-                reason   = claim.get('reasoning', claim.get('reason', ''))[:200]
-                intro = (
-                    f"Hello. I am calling regarding claim {claim_id}. "
-                    f"It was rejected because {reason}. "
-                    f"Would you like us to correct it?"
-                )
-                await agent.speak(intro)
-
-                # Open mic → Deepgram STT → LLM intent → returns YES/NO
-                # run_flux sets agent._last_intent after the conversation
-                await agent.run_flux(claim)
-                return getattr(agent, '_last_intent', 'YES')
-
-            result_box['intent'] = loop.run_until_complete(run())
-        except Exception as e:
-            result_box['error'] = str(e)
-            result_box['intent'] = 'YES'   # safe fallback — proceed with correction
-        finally:
-            loop.close()
-            done_event.set()
-
-    t = threading.Thread(target=thread_main, daemon=True)
-    t.start()
-    # Block the LangGraph node (which is sync) until voice is done
-    # Generous timeout: TTS + listen window + LLM round-trip ≈ 45 s max
-    done_event.wait(timeout=60)
-    return result_box.get('intent') or 'YES'
+    import voice_store
+    import events as _events
+    voice_store.register_call(workflow_id, claim)
+    try:
+        _events.publish_event(
+            event_type="VOICE_CALL_REQUESTED",
+            payload={"workflow_id": workflow_id, "claim_id": claim.get('claim_id'),
+                     "patient_id": claim.get('patient_id')},
+            source_agent="Agent5B_VoiceAgent",
+        )
+    except Exception:
+        pass
+    result = voice_store.wait_for_decision(workflow_id, timeout=VOICE_CALL_TIMEOUT)
+    if not result:
+        return {"decision": "NO_ANSWER", "notes": "", "source": "timeout"}
+    return result
 
 
 def agent5b_voice(state: AgentState) -> AgentState:
     """
-    Agent 5B — Real Deepgram voice interaction + ticket lifecycle emails.
+    Agent 5B — Gemini Live realtime voice call + ticket lifecycle emails.
  
     OPEN  ticket → as soon as claim is rejected and voice agent starts
     CLOSE ticket → after patient responds:
@@ -438,7 +401,7 @@ def agent5b_voice(state: AgentState) -> AgentState:
     """
     state['current_step'] = 'agent5b'
     state = add_message(state, 'Agent 5B', '🎤 Voice agent activated', 'running')
-    state = add_message(state, 'Agent 5B', 'Connecting to Deepgram TTS…', 'running')
+    state = add_message(state, 'Agent 5B', 'Preparing Gemini Live voice call…', 'running')
     time.sleep(0.5)
  
     try:
@@ -460,27 +423,28 @@ def agent5b_voice(state: AgentState) -> AgentState:
             'reasoning':              reason,
             'patient_id':             decision.get('patient_id', state.get('patient_id', '')),
             'suggested_alternatives': decision.get('suggested_alternatives', []),
+            'procedure_code':         decision.get('procedure_code', state.get('procedure_code', '')),
+            'patient_name':           (state.get('claim_data') or {}).get('patient_name', ''),
+            'ticket_id':              ticket_id,
         }
- 
-        intro_text = (
-            f"Hello. I am calling regarding claim {claim_id}. "
-            f"It was rejected because {reason}. "
-            f"Would you like us to correct it?"
-        )
-        state = add_message(state, 'Agent 5B', f'🔊 Speaking: "{intro_text[:120]}…"', 'speaking')
+
         state = add_message(state, 'Agent 5B',
-            '📞 Calling patient — Deepgram TTS active, microphone open…', 'speaking')
- 
-        # ── 3. Run real VoiceAgent in isolated thread ─────────────────────────
-        intent = _run_voice_agent_in_thread(voice_claim)   # blocks until done
- 
+            '📞 Ringing patient — waiting for them to join the live call in the Patient Portal…', 'speaking')
+
+        # ── 3. Live call (Gemini Live API) — blocks until patient decides ─────
+        call   = _wait_for_live_call(state['workflow_id'], voice_claim)
+        intent = call.get('decision', 'NO_ANSWER')
+        notes  = call.get('notes', '')
+
         # ── 4. Mirror patient response to UI ──────────────────────────────────
         if intent == 'YES':
-            state = add_message(state, 'Patient', '🗣️ "Yes, please correct it"', 'response')
+            state = add_message(state, 'Patient', '🗣️ Agreed to correction' + (f': {notes}' if notes else ''), 'response')
+        elif intent == 'NO':
+            state = add_message(state, 'Patient', '🗣️ Declined correction' + (f': {notes}' if notes else ''), 'response')
         else:
-            state = add_message(state, 'Patient', '🗣️ "No, I want to keep it as is"', 'response')
+            state = add_message(state, 'Agent 5B', '⏰ Patient did not answer the call — escalating', 'info')
         time.sleep(0.5)
- 
+
         # ── 5a. Patient said YES ───────────────────────────────────────────────
         if intent == 'YES':
             suggested = decision.get('suggested_alternatives', ['G0008'])
@@ -532,7 +496,7 @@ def agent5b_voice(state: AgentState) -> AgentState:
                         f"Original rejection reason:\n{reason}\n\n"
                         f"Fix applied: procedure code changed from "
                         f"{decision.get('procedure_code', 'N/A')} → {alt_code}.\n"
-                        f"Re-validated by Groq LLM — result: APPROVED.\n"
+                        f"Re-validated by Gemini — result: APPROVED.\n"
                         f"Claim submitted to payer via Agent 5A."
                     )
                 )
@@ -553,7 +517,7 @@ def agent5b_voice(state: AgentState) -> AgentState:
                     extra_notes = (
                         f"Original rejection reason:\n{reason}\n\n"
                         f"Patient agreed to correction. Code changed to {alt_code}.\n"
-                        f"Second Groq LLM validation: still REJECTED.\n"
+                        f"Second Gemini validation: still REJECTED.\n"
                         f"Second rejection reason: "
                         f"{new_decision.get('reasoning', 'N/A')[:300]}\n\n"
                         f"Manual clinical review required."
@@ -574,7 +538,9 @@ def agent5b_voice(state: AgentState) -> AgentState:
                 outcome    = 'ESCALATED',
                 extra_notes = (
                     f"Original rejection reason:\n{reason}\n\n"
-                    f"Patient was contacted via voice agent and declined correction.\n"
+                    + ("Patient did not answer the live voice call.\n" if intent == 'NO_ANSWER' else "Patient was contacted via voice agent and declined correction.\n")
+                    + (f"Patient said: {notes}\n" if notes else "")
+                    + 
                     f"No automated fix was applied.\n"
                     f"Claim escalated for manual prior-authorization review."
                 )
@@ -633,8 +599,8 @@ def build_workflow():
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 
-async def run_workflow(claim_data: dict) -> str:
-    workflow_id = str(uuid.uuid4())
+async def run_workflow(claim_data: dict, workflow_id: Optional[str] = None) -> str:
+    workflow_id = workflow_id or str(uuid.uuid4())
     print(f"\n{'='*60}\n🚀 Workflow: {workflow_id}\n{'='*60}")
 
     workflow = build_workflow()

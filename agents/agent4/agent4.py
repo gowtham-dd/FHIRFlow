@@ -4,8 +4,8 @@ Purpose: Validate claims against patient records and policy rules
 Input: Claim data + FHIR patient records + Pinecone policies
 Output: APPROVED/REJECTED decision with reasoning
 
-This uses REAL Groq Llama 3.1 model via API - NOT simulation!
-Each claim is sent to Groq for actual AI-powered validation.
+This uses Gemini - NOT simulation!
+Each claim is sent to Gemini for actual AI-powered validation.
 """
 
 import os
@@ -17,8 +17,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 
-# LangChain & Groq imports - REAL API calls to Groq
-from langchain_groq import ChatGroq
+# LangChain & Gemini imports
+from llm_provider import require_llm, GEMINI_MODEL
 from langchain_pinecone import PineconeVectorStore
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 class ClaimsValidator:
     """
     Validates claims against patient records and policy rules
-    Uses REAL Groq Llama 3.1 API for decisions - NOT simulation
+    Uses Gemini for decisions - NOT simulation
     """
     
     def __init__(self, 
@@ -80,19 +80,9 @@ class ClaimsValidator:
             self.vectorstore = None
             self.pinecone_available = False
         
-        # Initialize Groq for REAL inference (not simulation)
-        groq_api_key = os.getenv("GROQ_API_KEY")
-        if not groq_api_key:
-            raise ValueError("❌ GROQ_API_KEY not found in environment variables")
-        
-        model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-        self.llm = ChatGroq(
-            api_key=groq_api_key,
-            model=model_name,  # REAL GPT-OSS-120B model on Groq
-            temperature=0.1,  # Low for consistent decisions
-            max_tokens=1000
-        )
-        logger.info(f"  Groq GPT-OSS-120B ({model_name}) initialized - making REAL API calls")
+        # Initialize Gemini
+        self.llm = require_llm(temperature=0.1, max_tokens=1000)
+        logger.info(f"  Gemini ({GEMINI_MODEL}) initialized")
         
         # Statistics tracking
         self.stats = {
@@ -340,8 +330,8 @@ Your response must be valid JSON only, no other text.
     
     def validate_claim(self, claim: Dict) -> Dict:
         """
-        Validate a single claim using REAL Groq API
-        This makes an actual API call to Groq's Llama 3.1 model
+        Validate a single claim using REAL Gemini API
+        This makes an actual API call to Gemini
         """
         self.stats["claims_processed"] += 1
         
@@ -365,8 +355,8 @@ Your response must be valid JSON only, no other text.
             prev_proc_str = json.dumps(previous_procedures, indent=2) if previous_procedures else "None"
             policy_flags_str = json.dumps(policy_flags, indent=2) if policy_flags else "None"
             
-            # Make REAL API call to Groq
-            logger.info(f"  Calling Groq API for claim {claim.get('id')}...")
+            # Call Gemini
+            logger.info(f"  Calling Gemini API for claim {claim.get('id')}...")
             response = self.llm.invoke(
                 self.validation_prompt.format(
                     patient_info=patient_info_str,
@@ -384,7 +374,7 @@ Your response must be valid JSON only, no other text.
             # 1. Try direct json.loads
             try:
                 decision = json.loads(raw_content)
-                logger.info("  Groq API responded with valid JSON")
+                logger.info("  Gemini API responded with valid JSON")
             except Exception:
                 pass
             
@@ -394,7 +384,7 @@ Your response must be valid JSON only, no other text.
                 cleaned = re.sub(r'```', '', cleaned).strip()
                 try:
                     decision = json.loads(cleaned)
-                    logger.info("  Parsed cleaned Groq response as JSON")
+                    logger.info("  Parsed cleaned Gemini response as JSON")
                 except Exception:
                     pass
             
@@ -407,7 +397,7 @@ Your response must be valid JSON only, no other text.
                         # Remove trailing commas before } or ]
                         json_str_cleaned = re.sub(r',\s*([\}\]])', r'\1', json_str)
                         decision = json.loads(json_str_cleaned)
-                        logger.info("  Extracted and parsed regex JSON from Groq response")
+                        logger.info("  Extracted and parsed regex JSON from Gemini response")
                     except Exception:
                         pass
             
@@ -429,7 +419,7 @@ Your response must be valid JSON only, no other text.
                     "suggested_alternatives": [],
                     "next_steps": "Manual review required"
                 }
-                logger.warning("⚠️ Using text fallback parsing for Groq response")
+                logger.warning("⚠️ Using text fallback parsing for Gemini response")
             
             # Ensure required fields exist
             required_fields = ["decision", "confidence", "reasoning", "policy_citations", "suggested_alternatives", "next_steps"]
@@ -664,7 +654,7 @@ Your response must be valid JSON only, no other text.
         print("\n" + "=" * 80)
         print("AGENT 4: CLAIMS VALIDATOR + REASONING LAYER")
         print("=" * 80)
-        print("🔴 Using REAL Groq Llama 3.1 API - NOT simulation")
+        print("🔴 Using Gemini - NOT simulation")
         print("=" * 80)
         
         # Generate sample claims
@@ -679,7 +669,7 @@ Your response must be valid JSON only, no other text.
         print(f"    Wrong Claims: {len(wrong_claims)}")
         print(f"    Total Claims: {len(claims)}")
         
-        print(f"\nValidating {len(claims)} sample claims with Groq API...\n")
+        print(f"\nValidating {len(claims)} sample claims with Gemini API...\n")
         
         # Validate each claim
         results = []
@@ -715,7 +705,7 @@ Your response must be valid JSON only, no other text.
                 "timestamp": datetime.now().isoformat(),
                 "stats": self.stats,
                 "results": results,
-                "note": "These decisions were made by REAL Groq Llama 3.1 API"
+                "note": "These decisions were made by Gemini"
             }, f, indent=2)
         
         print(f"\nResults saved to: {output_file}")
@@ -727,11 +717,11 @@ Your response must be valid JSON only, no other text.
         decision_type = decision.get('decision', 'UNKNOWN')
         
         if decision_type == 'APPROVED':
-            print(f"\n  DECISION: APPROVED (Groq AI)")
+            print(f"\n  DECISION: APPROVED (Gemini)")
         elif decision_type == 'REJECTED':
-            print(f"\n❌ DECISION: REJECTED (Groq AI)")
+            print(f"\n❌ DECISION: REJECTED (Gemini)")
         else:
-            print(f"\n⚠️ DECISION: {decision_type} (Groq AI)")
+            print(f"\n⚠️ DECISION: {decision_type} (Gemini)")
         
         print(f"   Confidence: {decision.get('confidence', 'N/A')}")
         print(f"\n   Reasoning:")
@@ -831,20 +821,20 @@ def main():
     print("=" * 80)
     
     # Check for API keys
-    if not os.getenv("GROQ_API_KEY"):
-        print("\n❌ ERROR: GROQ_API_KEY not found. Please add to .env file")
+    if not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+        print("\n❌ ERROR: GEMINI_API_KEY not found. Please add to .env file")
         print("Create a .env file with:")
-        print("GROQ_API_KEY=your_api_key_here")
+        print("GEMINI_API_KEY=your_api_key_here")
         print("PINECONE_API_KEY=your_key_here (optional)")
         return
     
-    print(f"  GROQ_API_KEY found: {os.getenv('GROQ_API_KEY')[:5]}...")
+    print(f"  GEMINI_API_KEY found: {(os.getenv('GEMINI_API_KEY') or os.getenv('GOOGLE_API_KEY'))[:5]}...")
     
     # Initialize validator
     try:
         validator = ClaimsValidator()
         print("\n  Claims Validator initialized successfully")
-        print("   Using REAL Groq Llama 3.1 API for all decisions")
+        print("   Using Gemini for all decisions")
     except Exception as e:
         print(f"\n❌ ERROR initializing validator: {e}")
         return

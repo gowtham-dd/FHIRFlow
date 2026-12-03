@@ -1,7 +1,7 @@
 """
-Doctor Specialized Micro-Agents Module with LangChain, LangGraph, Groq Integration & Redis Caching
+Doctor Specialized Micro-Agents Module with LangChain, LangGraph, Gemini Integration & Redis Caching
 Handles Surgery Readiness, Pre-Op Clinical Clearance, Diagnostic Scan Dispatching,
-and Natural Language Calendar Scheduling Assistant using Groq LLM (openai/gpt-oss-120b)
+and Natural Language Calendar Scheduling Assistant using Gemini
 and Redis Memory Cache for instant query responses.
 """
 
@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Dict, List, Any, Optional, TypedDict
 
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from llm_provider import get_llm, model_label
 from langchain_core.messages import SystemMessage, HumanMessage
 
 import database
@@ -26,13 +26,8 @@ import registry
 load_dotenv(override=True)
 logger = logging.getLogger("doctor_agents")
 
-# Initialize Groq LLM with GPT-OSS-120B Model
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip('"').strip("'")
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
-    temperature=0.1,
-    groq_api_key=GROQ_API_KEY
-) if GROQ_API_KEY else None
+# Initialize Gemini LLM
+llm = get_llm(temperature=0.1)
 
 
 # --- REDIS MEMORY CACHE MANAGER ---
@@ -85,7 +80,7 @@ redis_cache = RedisMemoryCache()
 # --- 1. SURGERY READINESS COORDINATOR AGENT ---
 
 class SurgeryReadinessAgent:
-    """Agent that calculates dynamic 5-domain surgical readiness using real DB query & Groq LLM"""
+    """Agent that calculates dynamic 5-domain surgical readiness using real DB query & Gemini"""
     
     @staticmethod
     def evaluate_readiness(claim_id: str = "CLM001") -> Dict[str, Any]:
@@ -127,9 +122,9 @@ class SurgeryReadinessAgent:
                 usr_msg = HumanMessage(content=f"Claim: {claim_id}. Cleared checkpoints: {ready_count}/5. Overall score: {readiness_score}%. Checkpoints: {json.dumps(checkpoints)}")
                 response = llm.invoke([sys_msg, usr_msg])
                 llm_reasoning = response.content
-                plan_logs.append(f"Groq LLM (openai/gpt-oss-120b) Reasoning: {llm_reasoning}")
+                plan_logs.append(f"{model_label()} Reasoning: {llm_reasoning}")
             except Exception as e:
-                logger.warning(f"Groq LLM call fallback: {e}")
+                logger.warning(f"LLM call fallback: {e}")
         
         act_logs = [
             f"Pushed live readiness score ({readiness_score}%) to Doctor Cockpit.",
@@ -160,7 +155,7 @@ class SurgeryReadinessAgent:
 # --- 2. CLINICAL PRE-OP CLEARER AGENT ---
 
 class ClinicalClearanceAgent:
-    """Agent that evaluates patient EHR vitals & ASA Risk Scores via Groq LLM"""
+    """Agent that evaluates patient EHR vitals & ASA Risk Scores via Gemini"""
     
     @staticmethod
     def evaluate_clearance(patient_id: str = "pat001", asa_class: str = "ASA_II") -> Dict[str, Any]:
@@ -183,9 +178,9 @@ class ClinicalClearanceAgent:
                 usr_msg = HumanMessage(content=f"Patient: {patient_id}, ASA: {asa_class}")
                 res = llm.invoke([sys_msg, usr_msg])
                 llm_decision = res.content
-                plan_logs.append(f"Groq LLM (openai/gpt-oss-120b) Clearance Evaluation: {llm_decision}")
+                plan_logs.append(f"{model_label()} Clearance Evaluation: {llm_decision}")
             except Exception as e:
-                logger.warning(f"Groq LLM call fallback: {e}")
+                logger.warning(f"LLM call fallback: {e}")
         
         act_logs = [
             "Generated formal Clinical Pre-Op Clearance Certificate.",
@@ -273,7 +268,7 @@ class DiagnosticScanDispatcher:
 # --- 4. DOCTOR AI ASSISTANT WITH REAL DB CONTEXT & REDIS CACHING ---
 
 class DoctorAiAssistant:
-    """AI Assistant powered by Groq LLM (openai/gpt-oss-120b) with SQLite DB Memory & Redis Query Cache"""
+    """AI Assistant powered by Gemini with SQLite DB Memory & Redis Query Cache"""
     
     @staticmethod
     def get_doctor_db_context(doctor_id: str = "DOC001") -> str:
@@ -350,7 +345,7 @@ class DoctorAiAssistant:
                 "updated_schedule": {"date": date_str, "time": time_str, "status": "FREE"}
             }
 
-        # Step 3: Query Groq LLM (openai/gpt-oss-120b) with Live Doctor DB Memory Context
+        # Step 3: Query Gemini with Live Doctor DB Memory Context
         db_context = DoctorAiAssistant.get_doctor_db_context(doctor_id)
         
         reply = "I am your Doctor AI Assistant. I can help manage your surgery schedule, query patient readiness, or check lab scan reports."
@@ -367,7 +362,7 @@ LIVE DOCTOR DATABASE MEMORY:
                 res = llm.invoke([sys_msg, usr_msg])
                 reply = res.content
             except Exception as e:
-                logger.warning(f"Groq LLM call fallback: {e}")
+                logger.warning(f"LLM call fallback: {e}")
                 reply = f"Based on your database context: Patient Robert Johnson is scheduled for CABG surgery in OT #1 with an 80% readiness score. Pre-Op Chest CT scan is COMPLETED with Troponin < 0.01 ng/mL."
 
         # Save to Redis Memory Cache for instant future responses
@@ -375,6 +370,6 @@ LIVE DOCTOR DATABASE MEMORY:
 
         return {
             "reply": reply,
-            "action_taken": "GROQ_LLM_DB_MEMORY",
+            "action_taken": "LLM_DB_MEMORY",
             "cache_hit": False
         }

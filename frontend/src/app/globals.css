@@ -1,50 +1,124 @@
 @import "tailwindcss";
 
-:root {
-  --background: #fafafc;
-  --foreground: #09090b;
-}
+/*
+ * Hospital-OS design tokens
+ * - brand  : calm clinical teal (primary actions, active nav, focus)
+ * - ai     : soft indigo (anything the AI/agents do)
+ * - zinc   : re-mapped to a cool, low-glare slate so older components soften too
+ * Body text is never pure black and the canvas is never pure white.
+ */
+@theme {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
+  --color-brand-50: #eefaf8;
+  --color-brand-100: #d5f1ec;
+  --color-brand-200: #acE3da;
+  --color-brand-300: #78cdc1;
+  --color-brand-400: #45b1a4;
+  --color-brand-500: #26958a;
+  --color-brand-600: #1a7870;
+  --color-brand-700: #18615b;
+  --color-brand-800: #174e4a;
+  --color-brand-900: #16413e;
+
+  --color-ai-50: #f2f3ff;
+  --color-ai-100: #e6e8ff;
+  --color-ai-200: #d0d3fe;
+  --color-ai-300: #aeb2fc;
+  --color-ai-400: #8a88f8;
+  --color-ai-500: #6f67f0;
+  --color-ai-600: #5d4fe3;
+  --color-ai-700: #4f40c8;
+
+  --color-zinc-50: #f6f8fa;
+  --color-zinc-100: #eef1f5;
+  --color-zinc-200: #e1e6ec;
+  --color-zinc-300: #cbd3dc;
+  --color-zinc-400: #9aa6b4;
+  --color-zinc-500: #6b7787;
+  --color-zinc-600: #525d6c;
+  --color-zinc-700: #3e4856;
+  --color-zinc-800: #2b3441;
+  --color-zinc-900: #1d2430;
+  --color-zinc-950: #141a23;
+
+  --color-canvas: #f4f6f9;
+  --color-ink: #1d2430;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --shadow-pop: 0 12px 32px -8px rgba(16, 24, 40, 0.18);
+
+  --animate-slide-up: slideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-fade-in: fadeIn 0.25s ease-out;
 }
 
 @keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-.animate-slide-up {
-  animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes voiceBar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.55;
+}
+
+::selection {
+  background: var(--color-brand-200);
+  color: var(--color-brand-900);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-400);
+  outline-offset: 2px;
 }
 
 .glass-panel {
   background: #ffffff;
-  border: 1px solid #e4e4e7;
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04);
+  border: 1px solid var(--color-zinc-200);
+  box-shadow: var(--shadow-card);
 }
 
-/* Custom Scrollbar - Light Neutral */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+.voice-bar {
+  animation: voiceBar 1s ease-in-out infinite;
+  transform-origin: center;
 }
-::-webkit-scrollbar-track {
-  background: #fafafc;
-}
-::-webkit-scrollbar-thumb {
-  background: #d4d4d8;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #a1a1aa;
-}
+
+/* Rendered Markdown inside the Agentic Studio */
+.studio-md > * + * { margin-top: 0.55rem; }
+.studio-md h1, .studio-md h2, .studio-md h3 { font-weight: 600; color: var(--color-ink); }
+.studio-md h1 { font-size: 1.05rem; }
+.studio-md h2 { font-size: 1rem; }
+.studio-md h3 { font-size: 0.95rem; }
+.studio-md ul { list-style: disc; padding-left: 1.2rem; }
+.studio-md ol { list-style: decimal; padding-left: 1.2rem; }
+.studio-md li + li { margin-top: 0.2rem; }
+.studio-md strong { font-weight: 600; color: var(--color-ink); }
+.studio-md code { font-family: var(--font-mono); font-size: 0.82em; background: var(--color-zinc-100); padding: 0.1rem 0.35rem; border-radius: 0.3rem; }
+.studio-md table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.studio-md th { text-align: left; font-weight: 600; color: var(--color-zinc-600); background: var(--color-zinc-50); }
+.studio-md th, .studio-md td { border: 1px solid var(--color-zinc-200); padding: 0.4rem 0.6rem; }
+
+/* Scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-zinc-300); border-radius: 8px; border: 2px solid var(--color-canvas); }
+::-webkit-scrollbar-thumb:hover { background: var(--color-zinc-400); }

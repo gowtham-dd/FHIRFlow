@@ -2,172 +2,96 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { Activity, ArrowRight, Mic, Sparkles, Stethoscope, TestTube, UserRound } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import PortfolioHero from '@/components/PortfolioHero';
 import PortfolioMetricsCharts from '@/components/PortfolioMetricsCharts';
 import PortfolioArchitecture from '@/components/PortfolioArchitecture';
-import { Stethoscope, Activity, TestTube, UserCheck, ArrowRight } from 'lucide-react';
+
+const HIGHLIGHTS = [
+  {
+    icon: Sparkles,
+    title: 'One Agentic Studio per role',
+    body: 'Type what you need. Gemini plans it and calls the same hospital tools your role can use, then shows each step it took.',
+    tint: 'bg-ai-50 text-ai-600',
+  },
+  {
+    icon: Mic,
+    title: 'Real-time voice with patients',
+    body: 'When a claim is rejected, the claims assistant calls the patient over the Gemini Live API. It is a natural two-way conversation that can be interrupted at any time.',
+    tint: 'bg-brand-50 text-brand-600',
+  },
+  {
+    icon: Activity,
+    title: 'Event-driven and audited',
+    body: 'Lab, doctor, admin and patient views stay in sync through the event bus. Every action is written as a FHIR AuditEvent.',
+    tint: 'bg-amber-50 text-amber-600',
+  },
+];
+
+const ROLES = [
+  { icon: Activity, name: 'Admin', desc: 'Capacity, approvals, claims' },
+  { icon: Stethoscope, name: 'Doctor', desc: 'Readiness, scans, schedule' },
+  { icon: TestTube, name: 'Lab', desc: 'Work queue, results' },
+  { icon: UserRound, name: 'Patient', desc: 'Care, costs, voice calls' },
+];
 
 export default function Home() {
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 selection:bg-blue-500 selection:text-white">
-      {/* Top Navbar */}
+    <div className="flex min-h-screen flex-col">
       <Navbar />
 
-      {/* Main Portfolio Content */}
-      <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-16">
-        
-        {/* 1. Hero Banner */}
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-16 px-6 py-10">
         <PortfolioHero />
 
-        {/* 2. Portfolio Impact Metrics & ROI Charts */}
-        <PortfolioMetricsCharts />
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {HIGHLIGHTS.map((h) => {
+            const Icon = h.icon;
+            return (
+              <div key={h.title} className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-card">
+                <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${h.tint}`}>
+                  <Icon className="h-5 w-5" />
+                </span>
+                <h3 className="mt-4 text-base font-semibold text-ink">{h.title}</h3>
+                <p className="mt-1.5 text-sm text-zinc-600">{h.body}</p>
+              </div>
+            );
+          })}
+        </section>
 
-        {/* 3. Architecture Blueprint Flow */}
+        <PortfolioMetricsCharts />
         <PortfolioArchitecture />
 
-        {/* 4. Dedicated Role Solutions Overview */}
-        <div className="space-y-8">
-          <div className="text-center max-w-2xl mx-auto space-y-2">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-              Role-Governed Ecosystem
-            </span>
-            <h2 className="text-3xl font-extrabold text-slate-900">Enterprise Role Portals</h2>
-            <p className="text-xs sm:text-sm text-slate-500">
-              Each stakeholder accesses an isolated, role-specific dashboard via secure login
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {/* Doctor */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-                    <Stethoscope className="h-5 w-5" />
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                    Doctor
-                  </span>
-                </div>
-
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Doctor Cockpit</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Surgery Readiness Scorecard (0-100%) & Pre-Op Clearances.</p>
-                </div>
-              </div>
-
+        <section className="rounded-3xl bg-brand-700 p-8 text-white sm:p-12">
+          <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+            <div className="max-w-lg">
+              <h2 className="text-2xl font-semibold sm:text-3xl">Four workspaces, one platform</h2>
+              <p className="mt-2 text-brand-100">Choose a role to open its workspace. Each one starts in the Agentic Studio.</p>
               <Link
                 href="/login"
-                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
+                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-medium text-brand-800 shadow-sm transition hover:bg-brand-50"
               >
-                <span>Access Doctor Portal</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                Open a workspace <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
-
-            {/* Admin */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-                    <Activity className="h-5 w-5" />
+            <div className="grid grid-cols-2 gap-3">
+              {ROLES.map((r) => {
+                const Icon = r.icon;
+                return (
+                  <div key={r.name} className="rounded-2xl bg-white/10 p-4 ring-1 ring-white/15">
+                    <Icon className="h-5 w-5 text-brand-100" />
+                    <div className="mt-2 text-sm font-semibold">{r.name}</div>
+                    <div className="text-[13px] text-brand-100">{r.desc}</div>
                   </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                    Admin
-                  </span>
-                </div>
-
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Command Center</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Bottleneck Intelligence Tracer & Master Claims Hub.</p>
-                </div>
-              </div>
-
-              <Link
-                href="/login"
-                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
-              >
-                <span>Access Admin Portal</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            {/* Lab Tech */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-                    <TestTube className="h-5 w-5" />
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                    Lab Tech
-                  </span>
-                </div>
-
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Diagnostic Hub</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Lab Work Orders & Real-time Event Sync.</p>
-                </div>
-              </div>
-
-              <Link
-                href="/login"
-                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
-              >
-                <span>Access Lab Portal</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            {/* Patient */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col justify-between group hover:border-blue-300 hover:shadow-md transition">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-                    <UserCheck className="h-5 w-5" />
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                    Patient
-                  </span>
-                </div>
-
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Patient Care Hub</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">My Health Record & Voice Verification Agent.</p>
-                </div>
-              </div>
-
-              <Link
-                href="/login"
-                className="mt-6 flex items-center justify-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 group-hover:underline"
-              >
-                <span>Access Patient Portal</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
+                );
+              })}
             </div>
           </div>
-        </div>
-
-        {/* 5. CTA Banner */}
-        <div className="rounded-3xl border border-blue-200 bg-blue-600 p-8 sm:p-12 text-white shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-          <div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold">Sign In to Hospital-OS</h2>
-            <p className="text-xs sm:text-sm text-blue-100 mt-1">Select your role and authenticate into your isolated dashboard.</p>
-          </div>
-
-          <Link
-            href="/login"
-            className="rounded-2xl bg-white px-8 py-4 text-xs font-extrabold text-slate-900 shadow-lg transition hover:bg-slate-100 active:scale-95 shrink-0"
-          >
-            Access Login Gateway →
-          </Link>
-        </div>
+        </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
-        <p>Hospital Agentic Operating System (Hospital-OS) • Healthtech Portfolio • HL7 FHIR Engine</p>
+      <footer className="border-t border-zinc-200 bg-white py-6 text-center text-[13px] text-zinc-500">
+        Hospital-OS · HL7 FHIR R4 · LangGraph · Google Gemini
       </footer>
     </div>
   );

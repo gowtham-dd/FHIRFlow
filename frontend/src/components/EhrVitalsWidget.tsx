@@ -17,11 +17,11 @@ export default function EhrVitalsWidget({
   bloodType = 'O Positive (O+)'
 }: EhrVitalsWidgetProps) {
   return (
-    <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] space-y-6 text-zinc-900">
+    <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-card space-y-6 text-zinc-900">
       {/* Patient Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-100 pb-4">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-zinc-900 text-white font-bold shadow-sm">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-white font-bold shadow-sm">
             <User className="h-5 w-5" />
           </div>
           <div>
@@ -55,53 +55,53 @@ export default function EhrVitalsWidget({
       {/* Vitals Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {/* Heart Rate */}
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-sm">
           <div className="flex items-center justify-between text-zinc-500 text-xs font-medium">
             <span>Heart Rate</span>
             <Heart className="h-4 w-4 text-zinc-700" />
           </div>
           <p className="text-xl font-bold text-zinc-900">72 <span className="text-xs font-normal text-zinc-500">bpm</span></p>
-          <span className="text-[10px] font-semibold text-zinc-700">Normal Sinus</span>
+          <span className="text-xs font-semibold text-zinc-700">Normal Sinus</span>
         </div>
 
         {/* Blood Pressure */}
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-sm">
           <div className="flex items-center justify-between text-zinc-500 text-xs font-medium">
             <span>Blood Pressure</span>
             <Activity className="h-4 w-4 text-zinc-700" />
           </div>
           <p className="text-xl font-bold text-zinc-900">120/80 <span className="text-xs font-normal text-zinc-500">mmHg</span></p>
-          <span className="text-[10px] font-semibold text-zinc-700">Optimal Range</span>
+          <span className="text-xs font-semibold text-zinc-700">Optimal Range</span>
         </div>
 
         {/* SpO2 */}
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-sm">
           <div className="flex items-center justify-between text-zinc-500 text-xs font-medium">
             <span>Oxygen (SpO2)</span>
             <ShieldCheck className="h-4 w-4 text-zinc-700" />
           </div>
           <p className="text-xl font-bold text-zinc-900">98%</p>
-          <span className="text-[10px] font-semibold text-zinc-700">95-100% Target</span>
+          <span className="text-xs font-semibold text-zinc-700">95-100% Target</span>
         </div>
 
         {/* Temperature */}
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-sm">
           <div className="flex items-center justify-between text-zinc-500 text-xs font-medium">
             <span>Body Temp</span>
             <Thermometer className="h-4 w-4 text-zinc-700" />
           </div>
           <p className="text-xl font-bold text-zinc-900">37.0 <span className="text-xs font-normal text-zinc-500">°C</span></p>
-          <span className="text-[10px] font-semibold text-zinc-700">Afebrile</span>
+          <span className="text-xs font-semibold text-zinc-700">Afebrile</span>
         </div>
 
         {/* Respiratory Rate */}
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 space-y-1 shadow-sm">
           <div className="flex items-center justify-between text-zinc-500 text-xs font-medium">
             <span>Resp Rate</span>
             <Wind className="h-4 w-4 text-zinc-700" />
           </div>
           <p className="text-xl font-bold text-zinc-900">16 <span className="text-xs font-normal text-zinc-500">/min</span></p>
-          <span className="text-[10px] font-semibold text-zinc-700">Normal</span>
+          <span className="text-xs font-semibold text-zinc-700">Normal</span>
         </div>
       </div>
     </div>
