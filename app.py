@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
-from fastapi import FastAPI, Request, File, UploadFile, HTTPException, status, WebSocket
+from fastapi import Depends, FastAPI, Request, File, UploadFile, HTTPException, status, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -84,6 +84,7 @@ app.add_middleware(
 import database as _db_init
 _db_init.init_db()
 
+from auth import require_role
 from routers.auth_router import router as auth_router
 from routers.records_router import router as records_router
 from routers.rx_router import router as rx_router
@@ -634,7 +635,10 @@ async def get_surgery_readiness(claim_id: str):
     }
 
 @app.post("/api/lab/submit")
-async def submit_lab_result(data: dict):
+async def submit_lab_result(
+    data: dict,
+    user: dict = Depends(require_role(["LAB_TECH", "ADMIN"])),
+):
     """Lab Tech uploads lab test results -> updates SQLite FHIR DB -> emits LAB_RESULT_READY"""
     claim_id = data.get('claim_id', 'CLM001')
     test_name = data.get('test_name', 'Pre-Op ECG & Troponin')
@@ -727,12 +731,15 @@ import agents.patient_intake_agent as patient_intake_agent
 import ticket_notifier
 
 @app.get("/api/patients")
-async def get_patients_api():
+async def get_patients_api(user: dict = Depends(require_role(["DOCTOR", "ADMIN", "LAB_TECH", "RECEPTIONIST"]))):
     """Get roster of all real registered patients"""
     return {"patients": database.get_all_patients()}
 
 @app.post("/api/patients/add")
-async def add_patient_api(payload: Dict[str, Any]):
+async def add_patient_api(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["ADMIN", "DOCTOR", "RECEPTIONIST"])),
+):
     """Manually add a real patient to the database"""
     res = database.add_patient(payload)
     events.publish_event(
@@ -747,7 +754,10 @@ async def add_patient_api(payload: Dict[str, Any]):
     return res
 
 @app.post("/api/patients/ingest-document")
-async def ingest_patient_document_api(payload: Dict[str, Any]):
+async def ingest_patient_document_api(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["ADMIN", "DOCTOR", "LAB_TECH", "RECEPTIONIST"])),
+):
     """
     Parse nurse paper intake notes, scanned forms, PDFs, or text documents using AI
     and create real patient record in database.
@@ -927,20 +937,29 @@ async def complete_scan_order_api(payload: Dict[str, Any]):
 import agents.doctor_agents as doctor_agents
 
 @app.post("/api/doctor/agent/readiness")
-async def doctor_agent_readiness(payload: Dict[str, Any] = None):
+async def doctor_agent_readiness(
+    payload: Dict[str, Any] = None,
+    user: dict = Depends(require_role(["DOCTOR", "ADMIN"])),
+):
     """Execute Doctor Readiness Coordinator Agent"""
     claim_id = (payload or {}).get("claim_id", "CLM001")
     return doctor_agents.SurgeryReadinessAgent.evaluate_readiness(claim_id)
 
 @app.post("/api/doctor/agent/clearance")
-async def doctor_agent_clearance(payload: Dict[str, Any] = None):
+async def doctor_agent_clearance(
+    payload: Dict[str, Any] = None,
+    user: dict = Depends(require_role(["DOCTOR", "ADMIN"])),
+):
     """Execute Doctor Clinical Pre-Op Clearer Agent"""
     patient_id = (payload or {}).get("patient_id", "pat001")
     asa_class = (payload or {}).get("asa_class", "ASA_II")
     return doctor_agents.ClinicalClearanceAgent.evaluate_clearance(patient_id, asa_class)
 
 @app.post("/api/doctor/agent/dispatch-scan")
-async def doctor_agent_dispatch_scan(payload: Dict[str, Any]):
+async def doctor_agent_dispatch_scan(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["DOCTOR", "ADMIN"])),
+):
     """Execute Diagnostic Scan Dispatcher Agent"""
     return doctor_agents.DiagnosticScanDispatcher.dispatch_scan(
         doctor_name=payload.get("doctor_name", "Dr. Sarah Jenkins"),
@@ -950,7 +969,10 @@ async def doctor_agent_dispatch_scan(payload: Dict[str, Any]):
     )
 
 @app.post("/api/doctor/chat")
-async def doctor_ai_chat(payload: Dict[str, Any]):
+async def doctor_ai_chat(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["DOCTOR", "ADMIN"])),
+):
     """Execute Doctor AI Assistant Chatbot with natural language schedule updates"""
     prompt = payload.get("prompt", "")
     doctor_id = payload.get("doctor_id", "DOC001")
@@ -961,17 +983,23 @@ async def doctor_ai_chat(payload: Dict[str, Any]):
 import agents.admin_agents as admin_agents
 
 @app.get("/api/admin/hospital-capacity")
-async def get_hospital_capacity_api():
+async def get_hospital_capacity_api(user: dict = Depends(require_role(["ADMIN", "DOCTOR"]))):
     """Get total and available Bed and Operating Theatre capacity numbers"""
     return database.get_hospital_capacity()
 
 @app.get("/api/admin/ot-requests")
-async def get_ot_requests_api(status: Optional[str] = None):
+async def get_ot_requests_api(
+    status: Optional[str] = None,
+    user: dict = Depends(require_role(["ADMIN", "DOCTOR"])),
+):
     """Get pending or history of OT booking requests"""
     return {"ot_requests": database.get_ot_requests(status=status)}
 
 @app.post("/api/admin/ot-requests/create")
-async def create_ot_request_api(payload: Dict[str, Any]):
+async def create_ot_request_api(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["DOCTOR", "ADMIN"])),
+):
     """Doctor creates an OT request"""
     res = database.create_ot_request(payload)
     events.publish_event(
@@ -987,7 +1015,11 @@ async def create_ot_request_api(payload: Dict[str, Any]):
     return res
 
 @app.post("/api/admin/ot-requests/{request_id}/decision")
-async def decide_ot_request_api(request_id: str, payload: Dict[str, Any]):
+async def decide_ot_request_api(
+    request_id: str,
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["ADMIN"])),
+):
     """Admin approves ('OK') or declines an OT booking request"""
     decision = payload.get("decision", "APPROVED")
     notes = payload.get("admin_notes", "")
@@ -1000,7 +1032,10 @@ async def decide_ot_request_api(request_id: str, payload: Dict[str, Any]):
     return res
 
 @app.post("/api/admin/operations/create")
-async def create_operation_by_admin_api(payload: Dict[str, Any]):
+async def create_operation_by_admin_api(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["ADMIN"])),
+):
     """Admin directly schedules an operation, assigns a doctor, and notifies doctor"""
     res = database.create_operation_by_admin(payload)
     events.publish_event(
@@ -1017,22 +1052,28 @@ async def create_operation_by_admin_api(payload: Dict[str, Any]):
     return res
 
 @app.get("/api/doctor/{doctor_id}/notifications")
-async def get_doctor_notifications_api(doctor_id: str):
+async def get_doctor_notifications_api(
+    doctor_id: str,
+    user: dict = Depends(require_role(["DOCTOR", "ADMIN"])),
+):
     """Fetch notifications for doctor schedule/approvals"""
     return {"notifications": database.get_doctor_notifications(doctor_id)}
 
 @app.post("/api/admin/agent/operation-claims")
-async def admin_agent_operation_claims():
+async def admin_agent_operation_claims(user: dict = Depends(require_role(["ADMIN"]))):
     """Execute Operation Claims Pre-Approval Agent (Filtered strictly for surgical operation patients)"""
     return admin_agents.OperationClaimsAgent.process_operation_claims()
 
 @app.post("/api/admin/agent/resource-optimizer")
-async def admin_agent_resource_optimizer():
+async def admin_agent_resource_optimizer(user: dict = Depends(require_role(["ADMIN"]))):
     """Execute OT & Bed Resource Optimization Agent"""
     return admin_agents.OtBedOptimizerAgent.evaluate_resources()
 
 @app.post("/api/admin/insurance/approve")
-async def approve_insurance_preauth_api(payload: Dict[str, Any] = None):
+async def approve_insurance_preauth_api(
+    payload: Dict[str, Any] = None,
+    user: dict = Depends(require_role(["ADMIN"])),
+):
     """Approve insurance pre-authorization for surgical operation patient"""
     claim_id = (payload or {}).get("claim_id", "CLM001")
     res = database.set_insurance_preauth(claim_id, "APPROVED")
@@ -1064,7 +1105,7 @@ async def approve_insurance_preauth_api(payload: Dict[str, Any] = None):
     return res
 
 @app.post("/api/admin/run-test-claim")
-async def run_test_claim_api():
+async def run_test_claim_api(user: dict = Depends(require_role(["ADMIN"]))):
     """Run real 4-Agent LangGraph workflow using uploads/test_claim.json"""
     test_claim_path = os.path.join(UPLOAD_FOLDER, "test_claim.json")
     claim_data = None
@@ -1108,7 +1149,10 @@ async def run_test_claim_api():
 
 
 @app.post("/api/admin/chat")
-async def admin_ai_chat(payload: Dict[str, Any]):
+async def admin_ai_chat(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["ADMIN"])),
+):
     """Execute Admin AI Assistant Chatbot using Gemini & Redis Memory Cache"""
     prompt = payload.get("prompt", "")
     return admin_agents.AdminAiAssistant.process_prompt(prompt)

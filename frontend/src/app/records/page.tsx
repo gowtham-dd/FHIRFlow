@@ -52,6 +52,11 @@ export default function RecordsExchangePage() {
   const [rawText, setRawText] = useState(
     'Patient Aarav Sharma. HbA1c: 8.4% (Elevated, poorly controlled diabetes). LDL Cholesterol: 142 mg/dL. Hemoglobin: 11.8 g/dL.'
   );
+  const [reportFile, setReportFile] = useState<File | null>(null);
+
+  // Detail & FHIR modal state
+  const [activeDetail, setActiveDetail] = useState<Record<string, unknown> | null>(null);
+  const [fhirBundle, setFhirBundle] = useState<Record<string, unknown> | null>(null);
 
   // Consent form
   const [granteeId, setGranteeId] = useState('doc001');
@@ -99,21 +104,56 @@ export default function RecordsExchangePage() {
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await authFetch('/api/reports/upload', {
-      method: 'POST',
-      body: JSON.stringify({
-        patient_id: 'pat001',
-        report_type: reportType,
-        title,
-        raw_text: rawText,
-      }),
-    });
+    let res: Response;
+    if (reportFile) {
+      const fd = new FormData();
+      fd.append('patient_id', 'pat001');
+      fd.append('report_type', reportType);
+      fd.append('title', title);
+      fd.append('notes', rawText);
+      fd.append('file', reportFile);
+      res = await authFetch('/api/reports/upload-file', { method: 'POST', body: fd });
+    } else {
+      res = await authFetch('/api/reports/upload', {
+        method: 'POST',
+        body: JSON.stringify({
+          patient_id: 'pat001',
+          report_type: reportType,
+          title,
+          raw_text: rawText,
+        }),
+      });
+    }
     if (res.ok) {
-      setStatusMsg('Report uploaded, summarized, and indexed for search.');
+      setStatusMsg('Report uploaded, PII-scrubbed, summarized, and indexed for FTS5 search.');
+      setReportFile(null);
       await loadAll(query);
     } else {
       const err = await res.json().catch(() => ({}));
       setStatusMsg(err.detail || 'Upload failed');
+    }
+  };
+
+  const handleViewDetail = async (reportId: string) => {
+    const res = await authFetch(`/api/reports/${reportId}`);
+    if (res.ok) {
+      const d = await res.json();
+      setActiveDetail(d);
+      setFhirBundle(null);
+      await loadAll(query);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setStatusMsg(err.detail || 'Access denied by consent gate');
+      await loadAll(query);
+    }
+  };
+
+  const handleExportFhir = async () => {
+    const res = await authFetch('/api/fhir/Patient/pat001/$everything');
+    if (res.ok) {
+      const b = await res.json();
+      setFhirBundle(b);
+      setActiveDetail(null);
     }
   };
 
@@ -206,10 +246,14 @@ export default function RecordsExchangePage() {
             <textarea
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              rows={3}
+              rows={2}
               className="w-full rounded-lg border px-3 py-2 text-sm"
-              placeholder="Paste lab findings or report text..."
+              placeholder="Paste lab findings or optional notes..."
             />
+            <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-2.5 text-xs space-y-1">
+              <div className="font-medium text-zinc-700">Optional: Upload PDF or Scanned Report Image (Gemini 3.8 Flash OCR)</div>
+              <input type="file" accept=".pdf,image/*" onChange={(e) => setReportFile(e.target.files?.[0] || null)} className="w-full text-[11px]" />
+            </div>
             <button type="submit" className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700">
               Upload & Generate Summary
             </button>
@@ -282,6 +326,9 @@ export default function RecordsExchangePage() {
               <button onClick={() => loadAll(query)} className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-sm text-white">
                 <Search className="h-3.5 w-3.5" /> Search
               </button>
+              <button onClick={handleExportFhir} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100">
+                Export FHIR Bundle
+              </button>
             </div>
           </div>
           {reports.length === 0 ? (
@@ -296,9 +343,28 @@ export default function RecordsExchangePage() {
                   </div>
                   <h3 className="mt-1 font-semibold text-zinc-900">{r.title}</h3>
                   <p className="mt-1 text-sm text-zinc-700">{r.ai_summary}</p>
-                  <p className="mt-2 text-xs text-zinc-500">Keywords: {r.keywords}</p>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <p className="text-xs text-zinc-500">Keywords: {r.keywords}</p>
+                    <button onClick={() => handleViewDetail(r.id)} className="text-xs font-semibold text-teal-700 hover:underline">
+                      View Full &amp; FHIR →
+                    </button>
+                  </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {(activeDetail || fhirBundle) && (
+            <div className="rounded-xl border border-teal-200 bg-zinc-900 p-4 text-xs text-emerald-300 space-y-2">
+              <div className="flex items-center justify-between text-white">
+                <span className="font-semibold">
+                  {activeDetail ? `Full Report & FHIR DiagnosticReport (${String(activeDetail.id)})` : 'FHIR R4 Patient/$everything Bundle'}
+                </span>
+                <button onClick={() => { setActiveDetail(null); setFhirBundle(null); }} className="rounded bg-zinc-700 px-2 py-0.5 text-[11px]">
+                  Close
+                </button>
+              </div>
+              <pre className="max-h-72 overflow-auto">{JSON.stringify(activeDetail || fhirBundle, null, 2)}</pre>
             </div>
           )}
         </div>

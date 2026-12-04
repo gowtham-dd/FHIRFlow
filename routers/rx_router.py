@@ -169,9 +169,44 @@ async def get_drug_catalog():
 
 
 @router.get("/api/medicines/search")
-async def search_medicines(q: str = "", limit: int = 30):
+async def search_medicines(q: str = "", limit: int = 200):
     items = medicine_kb.search_verified_medicines(query=q, limit=limit)
     return {"medicines": items, "count": len(items)}
+
+
+@router.post("/api/medicines/extract-label")
+async def extract_medicine_label(
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role(["PATIENT", "DOCTOR", "PHARMACIST", "ADMIN"])),
+):
+    """Use Gemini 3.8 Flash multimodal to pre-fill Add-Medicine fields from a packaging photo."""
+    raw_bytes = await file.read()
+    mime = file.content_type or "image/png"
+    extracted = medicine_kb.extract_medicine_label_with_gemini(raw_bytes, mime_type=mime)
+    return {"extracted": extracted}
+
+
+@router.post("/api/medicines/submit-image")
+async def submit_medicine_image(
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role(["PATIENT", "DOCTOR", "PHARMACIST", "ADMIN"])),
+):
+    """Extract packaging label with Gemini 3.8 Flash and submit as PENDING_VERIFICATION."""
+    raw_bytes = await file.read()
+    mime = file.content_type or "image/png"
+    ext = medicine_kb.extract_medicine_label_with_gemini(raw_bytes, mime_type=mime)
+    result = medicine_kb.submit_new_medicine(
+        brand_name=ext["brand_name"],
+        generic_name=ext["generic_name"],
+        strength=ext["strength"] or "0 mg",
+        strength_mg=ext["strength_mg"],
+        formulation=ext["formulation"],
+        route=ext["route"],
+        manufacturer=ext["manufacturer"],
+        submitted_by=user["sub"],
+        submitted_role=user["role"],
+    )
+    return {**result, "extracted": ext}
 
 
 @router.post("/api/medicines/submit")

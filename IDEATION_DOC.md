@@ -21,7 +21,7 @@ In Indian clinics and hospitals, **OPD Queue delays (PSID-01)**, **paper-file re
 - **Hospital & Admin:** Cuts OPD walk-outs via live wait-time visibility + auto-rebalancing; enforces real JWT RBAC (`auth.py`, `registry.py`) and produces an immutable `fhir_audit_events` compliance trail.
 - **Doctor:** Searches consented patient reports by short AI summaries in seconds (`GET /api/reports/search`), avoids waiting-room interruptions, and gets deterministic dosage/interaction safety alerts.
 - **Patient:** Receives live token & WhatsApp/SMS updates (`services/notification_gateway.py`), grants/revokes time-limited report access (`POST /api/consents`), and inspects who accessed their records (`GET /api/records/audit`).
-- **Lab Tech & Pharmacist:** Lab Tech uploads reports that auto-summarize and index; Pharmacist reviews only low-confidence (`< 0.80`) or flagged prescriptions (`/pharmacist`) rather than guessing.
+- **Lab Tech & Pharmacist:** Lab Tech uploads reports that auto-summarize and index; Doctor confirms low-confidence (`< 0.90`) prescription fields and Pharmacist verifies flagged interactions, allergies, and new medicine submissions (`/pharmacist`).
 
 ---
 
@@ -33,7 +33,7 @@ In Indian clinics and hospitals, **OPD Queue delays (PSID-01)**, **paper-file re
 
 ## 4. Google Technologies Used (GDG SKASC Ideathon 2026 Requirement)
 - **Google Gemini (`gemini-3.5-flash`):** Generates concise 2-sentence clinical summaries + search keywords for uploaded reports (PSID-03).
-- **Gemini Vision (Multimodal):** Extracts structured medicine names, doses, frequencies, and per-item confidence scores from prescription images (PSID-02).
+- **Gemini `gemini-3.8-flash` Vision (Multimodal):** Extracts structured prescription line items with per-field confidence and medicine packaging label details via LangChain + LangGraph (PSID-02).
 - **Gemini Live API (`gemini-3.1-flash-live-preview`):** Real-time patient voice assistant (`voice_live.py`).
 - **Google Cloud Run / Firebase Hosting:** Containerized FastAPI + Next.js deployment target.
 
@@ -64,9 +64,21 @@ In Indian clinics and hospitals, **OPD Queue delays (PSID-01)**, **paper-file re
 - **Strict Separation of Concerns:** Gemini `gemini-3.8-flash` (via LangChain + LangGraph) extracts structured line items and per-field confidence signals; **never** makes clinical safety decisions or silently guesses unclear handwriting.
 - **90% Per-Field Confidence Gate:** Evaluates `drug_name`, `strength`, `dose`, `route`, `frequency`, and `duration` individually. Any field `< 0.90` routes to `PRESCRIBER_CONFIRMATION_REQUIRED` (Doctor/Prescriber confirmation) rather than hiding behind an average line score.
 - **Universal Medicine Knowledge Base (`services/medicine_kb.py`):**
-  - Separates canonical generics, Indian brands, strengths, and formulations (`Dolo 650` Tablet ≠ `Dolo 500` Tablet ≠ `Dolo Syrup`).
-  - **Controlled Contribution Workflow:** Users can submit new medicines as `PENDING_VERIFICATION`, which stay excluded from clinical resolution until a **Pharmacist or Admin** verifies and publishes them (`medicine_change_log` + `AuditEvent`).
+  - Seeded with **137 verified Indian brand/formulation entries**, **42 dosage rules**, and **21 interaction pairs**, separating canonical generics, brands, strengths, and formulations (`Dolo 650` Tablet ≠ `Dolo 500` Tablet ≠ `Dolo Syrup`).
+  - **Controlled Contribution Workflow:** Users can submit new medicines (with optional Gemini packaging label extraction via `/api/medicines/extract-label`) as `PENDING_VERIFICATION`, which stay excluded from clinical resolution until a **Pharmacist or Admin** verifies and publishes them (`medicine_change_log` + `AuditEvent`).
+  - **Inline OCR Correction Editor:** Doctors and Pharmacists can edit misread fields directly in `/pharmacist` before confirming or verifying.
 - **Deterministic Safety Engine (`services/rx_safety.py`):**
   - Checks **drug–drug interactions** (distinguishing `INTERACTION_FOUND`, `NO_KNOWN_INTERACTION_IN_CHECKED_DATABASE`, and `INTERACTION_DATA_UNAVAILABLE`), **duplicate active ingredients**, **patient allergies**, **pediatric/weight limits**, and **missing patient weight**.
   - Generates **FHIR R4 Bundles** (`MedicationRequest`, `Medication`, `Task`) with `kb_version` and full `AuditEvent` provenance. SafeRx supports professional sign-off and never auto-authorizes dispensing.
+
+---
+
+## 8. Deep-Dive: PSID-03 — Consent-Based Patient Record Exchange
+- **Role-Separated Workflow:** `LAB_TECH` and `PATIENT` upload lab/imaging/discharge reports (PDF, image, or text); `PATIENT` controls time-limited, report-scoped access; `DOCTOR` searches and inspects only consented records.
+- **Privacy-First Auto-Summarization:**
+  - Scanned report images are read via **Gemini `gemini-3.8-flash` multimodal**, and text is scrubbed through **`PIIAnonymizer` + `ATSGuardrails`** before generating a concise **2-sentence clinical summary + keywords**.
+  - Summaries are indexed in SQLite **FTS5 (`reports_fts`)** for instant keyword search (`GET /api/reports/search`).
+- **Deterministic Consent Gate & Audit Trail:**
+  - `check_access()` strictly enforces `status == 'ACTIVE'`, `expires_at > now`, and `report_id` scope—never delegated to an LLM.
+  - Every upload, consent grant, revocation, allowed read (`SUCCESS`), and blocked read (`DENIED`) is recorded in `fhir_audit_events`, with full **FHIR R4 `Bundle` (`DiagnosticReport`, `AuditEvent`)** export and an interactive report/FHIR viewer on `/records`.
 

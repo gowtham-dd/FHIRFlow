@@ -5,14 +5,19 @@ deterministic time-limited/report-scoped consent checks, FHIR R4 mapping,
 and immutable AuditEvent logging.
 """
 
+import base64
 import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from config import get_db
-from llm_provider import get_llm
+from langchain_core.messages import HumanMessage
+
+from ats_guardrails import ATSGuardrails
+from config import GEMINI_OCR_MODEL, get_db
+from llm_provider import get_api_key, get_llm
+from pii_anonymizer import PIIAnonymizer
 import registry
 
 
@@ -27,19 +32,57 @@ def _parse_iso(ts: str) -> datetime:
     return dt
 
 
+def extract_report_text_from_image(image_bytes: bytes, mime_type: str = "image/png") -> str:
+    """Use LangChain ChatGoogleGenerativeAI (gemini-3.8-flash) multimodal to OCR scanned lab/medical reports."""
+    api_key = get_api_key()
+    if api_key and image_bytes:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+
+            llm = ChatGoogleGenerativeAI(
+                model=GEMINI_OCR_MODEL,
+                temperature=0.0,
+                api_key=api_key,
+                max_retries=2,
+            )
+            b64_img = base64.b64encode(image_bytes).decode("ascii")
+            msg = HumanMessage(
+                content=[
+                    {
+                        "type": "text",
+                        "text": "Extract all clinical findings, test names, values, units, and impressions from this medical report image as plain text.",
+                    },
+                    {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64_img}"}},
+                ]
+            )
+            res = llm.invoke([msg])
+            text = res.content if isinstance(res.content, str) else str(res.content)
+            if text.strip():
+                return text.strip()
+        except Exception:
+            pass
+    return "Scanned medical report image uploaded (offline OCR fallback — attach notes or configure GEMINI_API_KEY)."
+
+
 def generate_report_summary(title: str, report_type: str, raw_text: str) -> Dict[str, str]:
     """
     Generate a concise 2-sentence clinical summary and searchable keywords.
-    Uses Google Gemini when available, with a deterministic extractive fallback.
+    Runs ATSGuardrails and PIIAnonymizer before calling Google Gemini.
     """
     cleaned = " ".join((raw_text or "").split())
+    if cleaned:
+        is_threat, threat_type, reason = ATSGuardrails.inspect_prompt(cleaned)
+        if is_threat:
+            raise ValueError(f"Blocked by ATS Guardrails ({threat_type}): {reason}")
+
+    anonymized_text, _ = PIIAnonymizer.anonymize_text(cleaned)
     llm = get_llm(temperature=0.1, max_tokens=220)
-    if llm and cleaned:
+    if llm and anonymized_text:
         try:
             prompt = (
                 "Summarize this medical report in at most 2 concise clinical sentences "
                 "for a doctor, and list 5-8 comma-separated clinical search keywords.\n"
-                f"Title: {title}\nType: {report_type}\nContent:\n{cleaned[:3000]}\n\n"
+                f"Title: {title}\nType: {report_type}\nContent:\n{anonymized_text[:3000]}\n\n"
                 "Return JSON only: {\"summary\": \"...\", \"keywords\": \"k1, k2, ...\"}"
             )
             res = llm.invoke(prompt)
@@ -53,11 +96,11 @@ def generate_report_summary(title: str, report_type: str, raw_text: str) -> Dict
         except Exception:
             pass
 
-    # Deterministic offline fallback
-    snippet = cleaned[:220] + ("..." if len(cleaned) > 220 else "")
+    # Deterministic offline fallback (using anonymized text)
+    snippet = anonymized_text[:220] + ("..." if len(anonymized_text) > 220 else "")
     if not snippet:
         snippet = f"{report_type} report '{title}' uploaded for clinical review."
-    tokens = re.findall(r"[A-Za-z0-9\-]{3,}", f"{title} {report_type} {cleaned[:500]}")
+    tokens = re.findall(r"[A-Za-z0-9\-]{3,}", f"{title} {report_type} {anonymized_text[:500]}")
     stop = {"the", "and", "for", "with", "this", "that", "from", "patient", "report"}
     uniq: List[str] = []
     for tok in tokens:
@@ -259,7 +302,52 @@ def revoke_consent(consent_id: str, actor_id: str, actor_role: str) -> Dict[str,
     return {"id": consent_id, "status": "REVOKED", "revoked_at": revoked_at}
 
 
+def seed_demo_reports_and_consents() -> None:
+    """Seed realistic demo reports and an active consent if patient_reports is empty."""
+    conn = get_db()
+    try:
+        cnt = conn.execute("SELECT COUNT(*) FROM patient_reports").fetchone()[0]
+    finally:
+        conn.close()
+    if cnt > 0:
+        return
+
+    r1 = upload_patient_report(
+        patient_id="pat001",
+        uploaded_by_id="lab001",
+        uploaded_by_role="LAB_TECH",
+        report_type="LAB",
+        title="HbA1c & Lipid Profile Panel",
+        raw_text="HbA1c 8.4% (elevated, poorly controlled diabetes). LDL Cholesterol 142 mg/dL. Fasting Glucose 168 mg/dL.",
+    )
+    r2 = upload_patient_report(
+        patient_id="pat001",
+        uploaded_by_id="lab001",
+        uploaded_by_role="LAB_TECH",
+        report_type="LAB",
+        title="Cardiac Troponin-I & ECG",
+        raw_text="Troponin-I 0.42 ng/mL (mildly elevated). Sinus rhythm HR 78 bpm. Recommend cardiology correlation.",
+    )
+    upload_patient_report(
+        patient_id="pat001",
+        uploaded_by_id="pat001",
+        uploaded_by_role="PATIENT",
+        report_type="IMAGING",
+        title="Chest X-Ray PA View",
+        raw_text="Clear lung fields bilaterally. Normal cardiothoracic ratio. No acute pleural effusion.",
+    )
+    grant_consent(
+        patient_id="pat001",
+        grantee_id="doc001",
+        report_ids=[r1["id"], r2["id"]],
+        duration_hours=24,
+        grantee_role="DOCTOR",
+        purpose="Cardiology OPD Consultation",
+    )
+
+
 def list_consents_for_patient(patient_id: str) -> List[Dict[str, Any]]:
+    seed_demo_reports_and_consents()
     conn = get_db()
     try:
         rows = conn.execute(
@@ -362,6 +450,7 @@ def search_consented_reports(
     Search reports by auto-generated summary/keywords (via FTS5 when query is set)
     and return only reports the requester is consented to view.
     """
+    seed_demo_reports_and_consents()
     conn = get_db()
     try:
         q = (query or "").strip()

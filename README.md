@@ -1,8 +1,25 @@
-# 🏥 Hospital-OS & FHIRFlow: Multi-Agent Healthcare Operating System & Claims Engine
+# 🏥 Hospital-OS & FHIRFlow 2.0: Unified Clinical Visit, Consent & Claims OS
 
-An end-to-end, multi-role agentic healthcare platform powered by **LangGraph**, **Groq GPT-OSS-120B**, **Deepgram**, **Pinecone**, **Redis**, and **HL7 FHIR**.
+An end-to-end, multi-role healthcare operating system powered by **FastAPI**, **Next.js**, **LangGraph**, **Google Gemini** (`gemini-3.5-flash`, `gemini-3.8-flash` multimodal, `gemini-3.1-flash-live-preview`), **SQLite (WAL + FTS5)**, and **HL7 FHIR R4**.
 
-This repository contains the complete architecture and implementation of **Hospital-OS** — a unified platform bringing together **Doctors**, **Hospital Administrators**, **Lab Technicians**, and **Patients**. The platform combines a 5-agent claims RAG validation pipeline, real-time Deepgram AI voice patient outreach, 5-domain surgical readiness scorecards, dynamic bottleneck intelligence tracing, and an asynchronous pub/sub Event Bus.
+**FHIRFlow 2.0** unifies the entire outpatient visit and hospital operations lifecycle on a shared **JWT RBAC + Consent + Master Patient Index + AuditEvent Spine**:
+
+### ✨ New Clinical Modules (PSID-01, PSID-02, PSID-03)
+- **PSID-01 · Smart OPD Queue Intelligence (`/opd`):** Booked + walk-in token engine, ML wait-time prediction stub, Mode A HMS ETL simulation + model versioning (`opd_etl_records`, `opd_model_versions`), automatic late-doctor walk-in rebalancing, and SMS/WhatsApp patient alerts (`services/opd_service.py`, `routers/opd_router.py`).
+- **PSID-02 · SafeRx Prescription Digitizer & Safety Guard (`/pharmacist`):** LangChain + LangGraph pipeline using **Gemini `gemini-3.8-flash` multimodal** with **ATS Guardrails** & **PII Anonymizer**, 90% per-field confidence gating (`PRESCRIBER_CONFIRMATION_REQUIRED`), a **137-entry Universal Medicine Knowledge Base** with controlled `PENDING_VERIFICATION` → Pharmacist `VERIFIED` contributions, inline OCR correction editor, deterministic safety checks (interactions, duplicate ingredients, allergies, pediatric/weight/missing-weight), and FHIR R4 `MedicationRequest` / `Medication` / `Task` Bundles (`services/rx_safety.py`, `services/medicine_kb.py`, `routers/rx_router.py`).
+- **PSID-03 · Consent-Based Patient Record Exchange (`/records`):** Role-separated upload (PDF, text, or scanned image via Gemini Vision), PII-scrubbed 2-sentence auto-summaries indexed in **SQLite FTS5**, time-limited & report-scoped revocable consent (`check_access()`), cross-hospital Master Patient Index (`patient_links`), FHIR R4 `Bundle` export, and immutable `fhir_audit_events` (`services/consent_service.py`, `routers/records_router.py`).
+- **Shared Security Spine (`auth.py`, `config.py`, `registry.py`):** HS256 JWT authentication backed by PBKDF2-SHA256 hashed `users`, strict `require_role()` FastAPI dependencies across new and legacy routes, and centralized WAL-mode SQLite connections.
+
+### 🚀 Quickstart (Local)
+```bash
+# Backend (FastAPI)
+.\.venv\Scripts\python.exe -m uvicorn app:app --reload --port 5000
+
+# Frontend (Next.js)
+cd frontend
+npm run dev
+```
+Open `http://localhost:3000/login` to sign in as **Admin**, **Doctor**, **Lab Tech**, **Patient**, **Pharmacist**, or **OPD Queue Desk** (see [IDEATION_DOC.md](IDEATION_DOC.md) for the full Ideathon 2026 architecture).
 
 ---
 
@@ -27,12 +44,12 @@ This repository contains the complete architecture and implementation of **Hospi
 
 ## Architectural Overview & Core Idea
 
-Modern healthcare systems suffer from severe friction between clinical delivery and administrative pre-authorization:
+Modern healthcare systems suffer from severe friction across clinical visits, records, prescriptions, and pre-authorization:
 
-1. **Medical Claim Denials**: 15–20% of healthcare claims are rejected by payers due to undisclosed policy updates, dosage limits (e.g., Vitamin B12 injections $> 1000\,\text{mcg}$ requiring prior auth), or missing coding modifiers (CPT/HCPCS/SNOMED). Traditional manual appeals take up to 45 days.
-2. **Surgical Pre-Op Delays**: Operating theater (OT) schedules stall when pre-operative clinical prerequisites (ECG/Troponin lab results, chest X-rays, blood bank reservations, insurance pre-authorizations) are managed in isolated departmental silos.
+1. **Outpatient Delays, Siloed Records & Prescription Risks**: Patients wait blindly in OPD queues, carry paper files across hospitals, and face dispensing risks from illegible handwritten prescriptions.
+2. **Medical Claim Denials & Surgical Pre-Op Delays**: Claims are rejected due to policy updates or coding gaps, while operating theater (OT) schedules stall when pre-op prerequisites are managed in silos.
 
-**Hospital-OS** solves both challenges by deploying **17 specialized AI agents** across 5 distinct operational scopes, synchronized via a real-time Event Bus and secured by HL7 FHIR compliance standards.
+**Hospital-OS / FHIRFlow 2.0** unifies all of these on a single FastAPI + Next.js + Google Gemini platform secured by JWT RBAC, deterministic safety/consent gates, and HL7 FHIR R4 audit provenance.
 
 ---
 

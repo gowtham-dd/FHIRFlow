@@ -439,6 +439,41 @@ def init_db():
         )
     """)
 
+    # 19. Authenticated Users Table (PBKDF2-SHA256 Password Hashes)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            user_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL,
+            tenant_id TEXT NOT NULL DEFAULT 'hosp_a',
+            password_hash TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 20. Cross-Hospital Master Patient Index (MPI / ABHA Linking)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS patient_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            global_abha_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL,
+            local_patient_id TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(global_abha_id, tenant_id, local_patient_id)
+        )
+    """)
+
+    # Seed default MPI links for cross-hospital identity demo
+    cursor.executemany(
+        "INSERT OR IGNORE INTO patient_links (global_abha_id, tenant_id, local_patient_id) VALUES (?, ?, ?)",
+        [
+            ("ABHA-1001", "hosp_a", "pat001"),
+            ("ABHA-1001", "hosp_b", "pat_b_101"),
+            ("ABHA-1002", "hosp_a", "pat002"),
+            ("ABHA-1002", "hosp_b", "pat_b_102"),
+        ],
+    )
+
     conn.commit()
 
     # Seed Patients if Empty

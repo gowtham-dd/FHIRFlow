@@ -8,7 +8,7 @@ class PIIAnonymizer:
     before submitting prompts to LLM models.
     """
     
-    PHONE_REGEX = re.compile(r'(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}')
+    PHONE_REGEX = re.compile(r'(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}')
     EMAIL_REGEX = re.compile(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+')
     GOVT_ID_REGEX = re.compile(r'\b\d{4}[-\s]?\d{4}[-\s]?\d{4}\b|\b[A-Z]{5}\d{4}[A-Z]\b') # Aadhaar / PAN / SSN
     

@@ -102,6 +102,11 @@ export default function SafeRxPharmacistPage() {
   const [newStrengthMg, setNewStrengthMg] = useState(40);
   const [newForm, setNewForm] = useState('Tablet');
   const [newMfg, setNewMfg] = useState('Glenmark');
+  const [extractingLabel, setExtractingLabel] = useState(false);
+
+  // Inline OCR Item-Correction Editor state (keyed by rx.id)
+  const [editingRxId, setEditingRxId] = useState<string | null>(null);
+  const [draftItems, setDraftItems] = useState<RxLineItem[]>([]);
 
   const loadAll = async (q = medQuery) => {
     const [qRes, mRes] = await Promise.all([
@@ -212,17 +217,62 @@ export default function SafeRxPharmacistPage() {
     }
   };
 
+  const startEditRx = (rx: RxQueueItem) => {
+    if (editingRxId === rx.id) {
+      setEditingRxId(null);
+      setDraftItems([]);
+    } else {
+      setEditingRxId(rx.id);
+      setDraftItems(rx.items.map((it) => ({ ...it })));
+    }
+  };
+
+  const updateDraftField = (idx: number, field: keyof RxLineItem, value: string | number) => {
+    setDraftItems((prev) => prev.map((it, i) => (i === idx ? { ...it, [field]: value } : it)));
+  };
+
   const handleReviewRx = async (rxId: string, decision: string) => {
+    const payload: Record<string, unknown> = {
+      decision,
+      notes: `Action by ${user?.user_id} (${user?.role})`,
+    };
+    if (editingRxId === rxId && draftItems.length > 0) {
+      payload.corrected_items = draftItems;
+    }
     const res = await authFetch(`/api/prescriptions/${rxId}/review`, {
       method: 'POST',
-      body: JSON.stringify({ decision, notes: `Action by ${user?.user_id} (${user?.role})` }),
+      body: JSON.stringify(payload),
     });
     const d = await res.json();
     if (res.ok) {
-      setMsg(`Updated ${rxId} -> ${d.status}`);
+      setMsg(`Updated ${rxId} -> ${d.status}${editingRxId === rxId ? ' (with inline OCR corrections)' : ''}`);
+      setEditingRxId(null);
+      setDraftItems([]);
       await loadAll();
     } else {
       setMsg(d.detail || 'Not authorized for this step');
+    }
+  };
+
+  const handleLabelPhotoExtract = async (file: File | null) => {
+    if (!file) return;
+    setExtractingLabel(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await authFetch('/api/medicines/extract-label', { method: 'POST', body: fd });
+      const d = await res.json();
+      if (res.ok && d.extracted) {
+        setNewBrand(d.extracted.brand_name || '');
+        setNewGeneric(d.extracted.generic_name || '');
+        setNewStrength(d.extracted.strength || '');
+        setNewStrengthMg(Number(d.extracted.strength_mg || 0));
+        setNewForm(d.extracted.formulation || 'Tablet');
+        setNewMfg(d.extracted.manufacturer || '');
+        setMsg(`Gemini (${d.extracted.extraction_model}) extracted packaging label (${Math.round((d.extracted.confidence || 0) * 100)}% conf). Review & submit.`);
+      }
+    } finally {
+      setExtractingLabel(false);
     }
   };
 
@@ -381,35 +431,69 @@ export default function SafeRxPharmacistPage() {
                     </div>
                   </div>
 
-                  {/* Per-Line Resolved + Per-Field Confidence */}
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                    {rx.items.map((it, idx) => (
-                      <div key={idx} className="rounded-xl border bg-zinc-50 p-3 text-xs space-y-1.5">
-                        <div className="font-semibold text-zinc-900">
-                          {it.matched_medicine
-                            ? `${it.matched_medicine.brand_name} → ${it.matched_medicine.generic_name} (${it.matched_medicine.strength} ${it.matched_medicine.formulation})`
-                            : `${it.drug_name} ${it.strength} (UNRESOLVED)`}
-                        </div>
-                        <div className="text-zinc-600">
-                          {it.dose} · {it.route} · {it.frequency} · {it.duration_days} days
-                        </div>
-                        {it.field_confidence && (
-                          <div className="flex flex-wrap gap-1 pt-1">
-                            {Object.entries(it.field_confidence).map(([field, score]) => (
-                              <span
-                                key={field}
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  score < 0.9 ? 'bg-rose-100 text-rose-800 font-semibold' : 'bg-emerald-100 text-emerald-800'
-                                }`}
-                              >
-                                {field}: {Math.round(score * 100)}%
-                              </span>
-                            ))}
+                  {/* Per-Line Resolved + Per-Field Confidence (or Inline Editor) */}
+                  {editingRxId === rx.id ? (
+                    <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/40 p-3">
+                      <div className="text-xs font-semibold text-sky-900">Inline OCR Correction Editor (saved on Confirm / Verify)</div>
+                      {draftItems.map((it, idx) => (
+                        <div key={idx} className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-2.5 text-xs md:grid-cols-6">
+                          <div>
+                            <label className="text-[10px] text-zinc-500">Brand / Drug</label>
+                            <input value={it.drug_name} onChange={(e) => updateDraftField(idx, 'drug_name', e.target.value)} className="mt-0.5 w-full rounded border px-2 py-1" />
                           </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-500">Strength</label>
+                            <input value={it.strength} onChange={(e) => updateDraftField(idx, 'strength', e.target.value)} className="mt-0.5 w-full rounded border px-2 py-1" />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-500">Dose</label>
+                            <input value={it.dose} onChange={(e) => updateDraftField(idx, 'dose', e.target.value)} className="mt-0.5 w-full rounded border px-2 py-1" />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-500">Frequency</label>
+                            <input value={it.frequency} onChange={(e) => updateDraftField(idx, 'frequency', e.target.value)} className="mt-0.5 w-full rounded border px-2 py-1" />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-500">Freq / day</label>
+                            <input type="number" min={1} value={it.frequency_per_day} onChange={(e) => updateDraftField(idx, 'frequency_per_day', Number(e.target.value))} className="mt-0.5 w-full rounded border px-2 py-1" />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-500">Days</label>
+                            <input type="number" min={1} value={it.duration_days} onChange={(e) => updateDraftField(idx, 'duration_days', Number(e.target.value))} className="mt-0.5 w-full rounded border px-2 py-1" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                      {rx.items.map((it, idx) => (
+                        <div key={idx} className="rounded-xl border bg-zinc-50 p-3 text-xs space-y-1.5">
+                          <div className="font-semibold text-zinc-900">
+                            {it.matched_medicine
+                              ? `${it.matched_medicine.brand_name} → ${it.matched_medicine.generic_name} (${it.matched_medicine.strength} ${it.matched_medicine.formulation})`
+                              : `${it.drug_name} ${it.strength} (UNRESOLVED)`}
+                          </div>
+                          <div className="text-zinc-600">
+                            {it.dose} · {it.route} · {it.frequency} · {it.duration_days} days
+                          </div>
+                          {it.field_confidence && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {Object.entries(it.field_confidence).map(([field, score]) => (
+                                <span
+                                  key={field}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    score < 0.9 ? 'bg-rose-100 text-rose-800 font-semibold' : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {field}: {Math.round(score * 100)}%
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Safety Flags */}
                   {rx.safety_flags.length > 0 && (
@@ -425,7 +509,12 @@ export default function SafeRxPharmacistPage() {
 
                   {/* Role-Gated Action Buttons */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {rx.status !== 'PHARMACIST_VERIFIED' && rx.status !== 'REJECTED' && (user?.role === 'DOCTOR' || user?.role === 'PHARMACIST' || user?.role === 'ADMIN') && (
+                        <button onClick={() => startEditRx(rx)} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100">
+                          {editingRxId === rx.id ? 'Cancel Edit' : 'Edit OCR Fields'}
+                        </button>
+                      )}
                       {rx.status === 'PRESCRIBER_CONFIRMATION_REQUIRED' && (user?.role === 'DOCTOR' || user?.role === 'ADMIN') && (
                         <button onClick={() => handleReviewRx(rx.id, 'CONFIRMED')} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-700">
                           Confirm Unclear Instructions (Doctor)
@@ -460,6 +549,12 @@ export default function SafeRxPharmacistPage() {
                 <Database className="h-4 w-4 text-emerald-600" /> Submit New Medicine
               </div>
               <p className="text-xs text-zinc-500">Saved as <code className="font-mono">PENDING_VERIFICATION</code> until a Pharmacist verifies composition &amp; strength.</p>
+              <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-2.5 text-xs space-y-1">
+                <div className="font-medium text-zinc-700">
+                  {extractingLabel ? 'Extracting label via Gemini 3.8 Flash...' : 'Optional: Auto-fill from Packaging Photo (Gemini 3.8 Flash)'}
+                </div>
+                <input type="file" accept="image/*" onChange={(e) => handleLabelPhotoExtract(e.target.files?.[0] || null)} className="w-full text-[11px]" />
+              </div>
               <input value={newBrand} onChange={(e) => setNewBrand(e.target.value)} placeholder="Brand Name" className="w-full rounded-lg border px-3 py-1.5 text-xs" required />
               <input value={newGeneric} onChange={(e) => setNewGeneric(e.target.value)} placeholder="Generic Ingredient" className="w-full rounded-lg border px-3 py-1.5 text-xs" required />
               <div className="grid grid-cols-2 gap-2">

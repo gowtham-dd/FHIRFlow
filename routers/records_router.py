@@ -33,15 +33,18 @@ async def upload_report_json(
 ):
     if user["role"] == "PATIENT" and user["sub"] != payload.patient_id:
         raise HTTPException(status_code=403, detail="Patients can only upload their own reports.")
-    return consent_service.upload_patient_report(
-        patient_id=payload.patient_id,
-        uploaded_by_id=user["sub"],
-        uploaded_by_role=user["role"],
-        report_type=payload.report_type,
-        title=payload.title,
-        raw_text=payload.raw_text,
-        tenant_id=user.get("tenant_id", "hosp_a"),
-    )
+    try:
+        return consent_service.upload_patient_report(
+            patient_id=payload.patient_id,
+            uploaded_by_id=user["sub"],
+            uploaded_by_role=user["role"],
+            report_type=payload.report_type,
+            title=payload.title,
+            raw_text=payload.raw_text,
+            tenant_id=user.get("tenant_id", "hosp_a"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/reports/upload-file")
@@ -57,7 +60,8 @@ async def upload_report_file(
         raise HTTPException(status_code=403, detail="Patients can only upload their own reports.")
     raw_bytes = await file.read()
     extracted_text = notes
-    if file.filename and file.filename.lower().endswith(".pdf"):
+    fname = (file.filename or "").lower()
+    if fname.endswith(".pdf"):
         try:
             import io
             from pypdf import PdfReader
@@ -66,22 +70,30 @@ async def upload_report_file(
             extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages)
         except Exception:
             extracted_text = notes or f"Uploaded PDF: {file.filename}"
+    elif fname.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        ocr_text = consent_service.extract_report_text_from_image(
+            raw_bytes, mime_type=file.content_type or "image/png"
+        )
+        extracted_text = f"{notes}\n{ocr_text}".strip() if notes else ocr_text
     elif not extracted_text:
         try:
             extracted_text = raw_bytes.decode("utf-8", errors="ignore")[:4000]
         except Exception:
             extracted_text = f"Uploaded file: {file.filename}"
 
-    return consent_service.upload_patient_report(
-        patient_id=patient_id,
-        uploaded_by_id=user["sub"],
-        uploaded_by_role=user["role"],
-        report_type=report_type,
-        title=title,
-        raw_text=extracted_text,
-        file_path=file.filename,
-        tenant_id=user.get("tenant_id", "hosp_a"),
-    )
+    try:
+        return consent_service.upload_patient_report(
+            patient_id=patient_id,
+            uploaded_by_id=user["sub"],
+            uploaded_by_role=user["role"],
+            report_type=report_type,
+            title=title,
+            raw_text=extracted_text,
+            file_path=file.filename,
+            tenant_id=user.get("tenant_id", "hosp_a"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/api/reports/search")
@@ -185,4 +197,23 @@ async def get_records_audit(
             or user["sub"] in str(e.get("reasoning", ""))
         ]
     return {"audit_events": events}
+
+
+@router.get("/api/patients/mpi/{abha_id}")
+async def resolve_patient_mpi(
+    abha_id: str,
+    user: dict = Depends(require_role(["PATIENT", "DOCTOR", "LAB_TECH", "ADMIN"])),
+):
+    """Cross-hospital Master Patient Index lookup mapping ABHA ID to per-tenant local IDs."""
+    from config import get_db
+
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT global_abha_id, tenant_id, local_patient_id FROM patient_links WHERE global_abha_id = ?",
+            (abha_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"global_abha_id": abha_id, "links": [dict(r) for r in rows]}
 

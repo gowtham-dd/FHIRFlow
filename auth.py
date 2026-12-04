@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from config import JWT_EXPIRY_MINUTES, JWT_SECRET
+from config import JWT_EXPIRY_MINUTES, JWT_SECRET, get_db
 import registry
 
 security_scheme = HTTPBearer(auto_error=False)
@@ -138,8 +138,54 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         ) from exc
 
 
+def hash_password(password: str, salt: Optional[str] = None) -> str:
+    salt_val = salt or "fhirflow-salt"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_val.encode("utf-8"), 100_000)
+    return f"{salt_val}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    if "$" not in stored_hash:
+        return False
+    salt_val, _ = stored_hash.split("$", 1)
+    return hmac.compare_digest(hash_password(password, salt_val), stored_hash)
+
+
+def ensure_users_seeded() -> None:
+    try:
+        conn = get_db()
+        cnt = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if cnt == 0:
+            rows = [
+                (u["user_id"], u["name"], u["role"], u["tenant_id"], hash_password(u["password"], u["user_id"]))
+                for u in DEMO_USERS.values()
+            ]
+            conn.executemany(
+                "INSERT OR IGNORE INTO users (user_id, name, role, tenant_id, password_hash) VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+            conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
 def authenticate_user(user_id: str, password: str) -> Optional[Dict[str, str]]:
-    """Authenticate a user against DEMO_USERS."""
+    """Authenticate a user against the hashed `users` table (with DEMO_USERS fallback)."""
+    ensure_users_seeded()
+    try:
+        conn = get_db()
+        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        conn.close()
+        if row and verify_password(password, row["password_hash"]):
+            return {
+                "user_id": row["user_id"],
+                "name": row["name"],
+                "role": row["role"],
+                "tenant_id": row["tenant_id"],
+            }
+    except Exception:
+        pass
     user = DEMO_USERS.get(user_id)
     if not user or user["password"] != password:
         return None

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { HeartPulse, LogOut, Menu, Sparkles, X } from 'lucide-react';
+import { Clock, HeartPulse, LogOut, Menu, Pill, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { cx } from './ui';
 
 export type Role = 'ADMIN' | 'DOCTOR' | 'LAB_TECH' | 'PATIENT';
@@ -92,6 +92,23 @@ export default function AppShell<T extends string>({
             </React.Fragment>
           );
         })}
+
+        <div className="my-3 mx-3 border-t border-zinc-100" />
+        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          Clinical Modules
+        </div>
+        <Link href="/opd" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
+          <Clock className="h-[18px] w-[18px] text-violet-600" />
+          <span>OPD Queue (PSID-01)</span>
+        </Link>
+        <Link href="/pharmacist" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
+          <Pill className="h-[18px] w-[18px] text-emerald-600" />
+          <span>SafeRx (PSID-02)</span>
+        </Link>
+        <Link href="/records" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
+          <ShieldCheck className="h-[18px] w-[18px] text-teal-600" />
+          <span>Records (PSID-03)</span>
+        </Link>
       </nav>
 
       <div className="border-t border-zinc-100 p-3">
