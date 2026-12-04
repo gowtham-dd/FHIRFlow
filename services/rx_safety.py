@@ -23,15 +23,43 @@ from config import GEMINI_OCR_MODEL, OCR_CONFIDENCE_THRESHOLD, SAFERX_KB_VERSION
 from llm_provider import get_api_key
 from pii_anonymizer import PIIAnonymizer
 import registry
-from services import medicine_kb
+from services import medicine_kb, patient_registry
+from services.notification_gateway import send_patient_alert
+
+# Allergy classes -> active ingredients (deterministic, extendable via KB later)
+ALLERGY_CLASSES: Dict[str, List[str]] = {
+    "penicillin": ["penicillin", "amoxicillin", "ampicillin", "cloxacillin", "piperacillin", "flucloxacillin"],
+    "cephalosporin": ["cefixime", "cefuroxime", "ceftriaxone", "cephalexin", "cefpodoxime", "cefadroxil"],
+    "sulfa": ["sulfamethoxazole", "sulfasalazine", "sulfadiazine", "cotrimoxazole"],
+    "nsaid": ["ibuprofen", "diclofenac", "naproxen", "aspirin", "aceclofenac", "mefenamic acid", "ketorolac", "etoricoxib"],
+    "macrolide": ["azithromycin", "clarithromycin", "erythromycin"],
+    "fluoroquinolone": ["ciprofloxacin", "levofloxacin", "ofloxacin", "moxifloxacin", "norfloxacin"],
+    "statin": ["atorvastatin", "rosuvastatin", "simvastatin"],
+}
+_ALLERGY_ALIASES = {"sulpha": "sulfa", "sulfonamide": "sulfa", "nsaids": "nsaid", "penicillins": "penicillin",
+                    "cephalosporins": "cephalosporin", "macrolides": "macrolide", "quinolone": "fluoroquinolone"}
+
+
+def _allergy_matches(allergy: str, ingredient: str) -> bool:
+    a = _ALLERGY_ALIASES.get(allergy.strip().lower(), allergy.strip().lower())
+    ing = ingredient.strip().lower()
+    if not a or not ing:
+        return False
+    if a == ing or ing.startswith(a) or a in ing.split():
+        return True
+    return ing in ALLERGY_CLASSES.get(a, [])
 
 
 class SafeRxState(TypedDict, total=False):
     patient_id: str
     doctor_id: Optional[str]
-    patient_age: int
+    patient_age: Optional[int]
+    tenant_id: str
+    encounter_id: Optional[str]
+    uploaded_by: Optional[str]
     patient_weight_kg: Optional[float]
     patient_allergies: List[str]
+    allergies_recorded: bool
     current_meds: List[str]
     image_bytes: Optional[bytes]
     mime_type: str
@@ -290,13 +318,35 @@ def _safety_node(state: SafeRxState) -> SafeRxState:
 
     flags: List[Dict[str, Any]] = list(state.get("safety_flags", []))
     resolved_items = state.get("resolved_items", [])
-    age = int(state.get("patient_age") or 35)
+    age_raw = state.get("patient_age")
+    age_known = age_raw is not None
+    age = int(age_raw) if age_known else 30  # adult limits only; pediatric checks need a known age
     weight = state.get("patient_weight_kg")
     allergies = [a.strip().lower() for a in (state.get("patient_allergies") or []) if a.strip()]
     current_meds = state.get("current_meds") or []
 
+    if state.get("allergies_recorded") is False and not allergies:
+        flags.append(
+            {
+                "type": "ALLERGY_STATUS_UNKNOWN",
+                "severity": "PHARMACIST_REVIEW_REQUIRED",
+                "drug": "Patient Profile",
+                "detail": "Allergies were never recorded for this patient; ask before dispensing and update the registry.",
+            }
+        )
+
+    if not age_known:
+        flags.append(
+            {
+                "type": "MISSING_PATIENT_AGE",
+                "severity": "HIGH",
+                "drug": "Patient Profile",
+                "detail": "Date of birth is missing in the patient registry; pediatric and geriatric checks could not run.",
+            }
+        )
+
     # 1. Missing patient weight check for pediatric/elderly
-    if (age < 18 or age >= 65) and (weight is None or float(weight) <= 0):
+    if age_known and (age < 18 or age >= 65) and (weight is None or float(weight) <= 0):
         flags.append(
             {
                 "type": "MISSING_PATIENT_WEIGHT",
@@ -330,7 +380,7 @@ def _safety_node(state: SafeRxState) -> SafeRxState:
 
             # Allergy check
             for al in allergies:
-                if al in ing_low or (al == "penicillin" and "amoxicillin" in ing_low):
+                if _allergy_matches(al, ing_low):
                     flags.append(
                         {
                             "type": "ALLERGY_CONFLICT",
@@ -343,7 +393,7 @@ def _safety_node(state: SafeRxState) -> SafeRxState:
         # Dosage & pediatric check
         rule = dosage_rows.get(generic.lower())
         if rule:
-            if age < 12 and not bool(rule["pediatric_allowed"]):
+            if age_known and age < 12 and not bool(rule["pediatric_allowed"]):
                 flags.append(
                     {
                         "type": "PEDIATRIC_CONTRAINDICATION",
@@ -449,6 +499,8 @@ def _persist_fhir_node(state: SafeRxState) -> SafeRxState:
                     "intent": "order",
                     "medicationReference": {"reference": f"Medication/{med_id}"},
                     "subject": {"reference": f"Patient/{state['patient_id']}"},
+                    "requester": {"reference": f"Practitioner/{state.get('doctor_id')}"},
+                    **({"encounter": {"reference": f"Encounter/{state['encounter_id']}"}} if state.get("encounter_id") else {}),
                     "dosageInstruction": [
                         {
                             "text": f"{item['dose']} {item['route']} {item['frequency']} for {item['duration_days']} days"
@@ -487,14 +539,14 @@ def _persist_fhir_node(state: SafeRxState) -> SafeRxState:
             (id, patient_id, doctor_id, patient_age, patient_weight_kg, patient_allergies_json,
              current_meds_json, image_path, raw_extraction_json, extracted_items_json,
              resolved_items_json, safety_flags_json, interaction_status, kb_version,
-             fhir_bundle_json, min_confidence, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             fhir_bundle_json, min_confidence, status, created_at, tenant_id, encounter_id, uploaded_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rx_id,
                 state["patient_id"],
                 state.get("doctor_id"),
-                int(state.get("patient_age") or 35),
+                state.get("patient_age"),
                 state.get("patient_weight_kg"),
                 json.dumps(state.get("patient_allergies") or []),
                 json.dumps(state.get("current_meds") or []),
@@ -509,6 +561,9 @@ def _persist_fhir_node(state: SafeRxState) -> SafeRxState:
                 float(state.get("min_confidence", 1.0)),
                 wf_status,
                 created_at,
+                state.get("tenant_id") or "hosp_a",
+                state.get("encounter_id"),
+                state.get("uploaded_by"),
             ),
         )
         conn.commit()
@@ -522,6 +577,8 @@ def _persist_fhir_node(state: SafeRxState) -> SafeRxState:
         target_resource=f"MedicationRequest/{rx_id}",
         status="FLAGGED" if flags else "SUCCESS",
         reasoning=f"Status={wf_status}, kb={SAFERX_KB_VERSION}, flags={len(flags)}, min_conf={state.get('min_confidence')}",
+        patient_id=state["patient_id"],
+        tenant_id=state.get("tenant_id"),
     )
 
     return {**state, "rx_id": rx_id, "fhir_bundle": fhir_bundle}
@@ -549,13 +606,29 @@ def _build_saferx_graph():
 _SAFERX_GRAPH = _build_saferx_graph()
 
 
+# ---------------------------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------------------------
+def _patient_context(patient_id: str, tenant_id: str, weight_override: Optional[float],
+                     extra_allergies: Optional[List[str]], extra_meds: Optional[List[str]]) -> Dict[str, Any]:
+    """Age, weight, allergies and current medicines come from the shared registry (no defaults)."""
+    patient = patient_registry.require_patient(patient_id, tenant_id)
+    weight = weight_override if weight_override is not None else patient["weight_kg"]
+    allergies = list(dict.fromkeys(patient["allergies"] + [a for a in (extra_allergies or []) if a.strip()]))
+    meds = list(dict.fromkeys(patient["current_meds"] + [m for m in (extra_meds or []) if m.strip()]))
+    return {"patient": patient, "age": patient["age"], "weight": weight, "allergies": allergies, "meds": meds,
+            "allergies_recorded": patient["allergies_recorded"] or bool(extra_allergies)}
+
+
 def run_saferx_pipeline(
     patient_id: str,
-    doctor_id: Optional[str] = None,
-    patient_age: int = 35,
-    patient_weight_kg: Optional[float] = 65.0,
-    patient_allergies: Optional[List[str]] = None,
-    current_meds: Optional[List[str]] = None,
+    prescriber_id: str,
+    tenant_id: str = "hosp_a",
+    uploaded_by: Optional[str] = None,
+    encounter_id: Optional[str] = None,
+    weight_override_kg: Optional[float] = None,
+    extra_allergies: Optional[List[str]] = None,
+    extra_current_meds: Optional[List[str]] = None,
     raw_items: Optional[List[Dict[str, Any]]] = None,
     image_bytes: Optional[bytes] = None,
     mime_type: str = "image/png",
@@ -563,14 +636,21 @@ def run_saferx_pipeline(
     notes_text: str = "",
 ) -> Dict[str, Any]:
     medicine_kb.ensure_medicine_kb_seeded()
+    ctx = _patient_context(patient_id, tenant_id, weight_override_kg, extra_allergies, extra_current_meds)
+    if weight_override_kg is not None and ctx["patient"]["weight_kg"] is None:
+        patient_registry.update_clinical(patient_id, weight_kg=weight_override_kg)
     result = _SAFERX_GRAPH.invoke(
         {
             "patient_id": patient_id,
-            "doctor_id": doctor_id,
-            "patient_age": patient_age,
-            "patient_weight_kg": patient_weight_kg,
-            "patient_allergies": patient_allergies or [],
-            "current_meds": current_meds or [],
+            "doctor_id": prescriber_id,
+            "tenant_id": tenant_id,
+            "encounter_id": encounter_id,
+            "uploaded_by": uploaded_by or prescriber_id,
+            "patient_age": ctx["age"],
+            "patient_weight_kg": ctx["weight"],
+            "patient_allergies": ctx["allergies"],
+            "allergies_recorded": ctx["allergies_recorded"],
+            "current_meds": ctx["meds"],
             "raw_items": raw_items or [],
             "image_bytes": image_bytes,
             "mime_type": mime_type,
@@ -578,25 +658,286 @@ def run_saferx_pipeline(
             "notes_text": notes_text,
         }
     )
-
     if result.get("guardrail_blocked"):
         raise ValueError(result.get("guardrail_reason", "Blocked by ATS Guardrails"))
+    return get_prescription(result["rx_id"])
 
+
+def _recheck(row, items: List[Dict[str, Any]], human_confirmed: bool) -> Dict[str, Any]:
+    """Re-run KB resolution + every deterministic safety rule on (possibly corrected) items."""
+    patient = patient_registry.get_patient(row["patient_id"]) or {}
+    normalized = []
+    for it in items:
+        strength = str(it.get("strength") or "")
+        freq = int(it.get("frequency_per_day") or _parse_freq_per_day(it.get("frequency")))
+        conf = {k: 1.0 for k in ("drug_name", "strength", "dose", "route", "frequency", "duration")} if human_confirmed \
+            else (it.get("field_confidence") or {})
+        normalized.append({
+            "raw_text": it.get("raw_text") or it.get("drug_name", ""),
+            "drug_name": str(it.get("drug_name", "")).strip(),
+            "strength": strength,
+            "strength_mg": _parse_strength_mg(strength, it.get("strength_mg")),
+            "formulation": str(it.get("formulation") or "Tablet"),
+            "dose": str(it.get("dose") or "1 tablet"),
+            "route": str(it.get("route") or "oral"),
+            "frequency": str(it.get("frequency") or f"{freq}x daily"),
+            "frequency_per_day": freq,
+            "duration_days": int(it.get("duration_days") or 5),
+            "field_confidence": conf,
+            "uncertain_fields": [] if human_confirmed else list(it.get("uncertain_fields") or []),
+        })
+        if not normalized[-1]["drug_name"]:
+            raise ValueError("Every item needs a drug_name")
+    state: SafeRxState = {
+        "patient_id": row["patient_id"],
+        "patient_age": patient.get("age"),
+        "patient_weight_kg": patient.get("weight_kg"),
+        "patient_allergies": patient.get("allergies", []),
+        "allergies_recorded": patient.get("allergies_recorded", True),
+        "current_meds": patient.get("current_meds", []),
+        "normalized_items": normalized,
+        "safety_flags": [],
+    }
+    state = _resolve_node(state)
+    state = _safety_node(state)
+    return state
+
+
+TERMINAL = {"REJECTED", "DISPENSED"}
+SERIOUS = {"HIGH", "CRITICAL"}
+
+
+def _load_rx(conn, rx_id: str):
+    row = conn.execute("SELECT * FROM prescriptions WHERE id = ?", (rx_id,)).fetchone()
+    if not row:
+        raise LookupError(f"Prescription {rx_id} not found")
+    return row
+
+
+def _same_tenant(row, user: Dict[str, Any]) -> None:
+    if (row["tenant_id"] or "hosp_a") != (user.get("tenant_id") or "hosp_a"):
+        raise PermissionError("Prescription belongs to another hospital")
+
+
+def can_view(row: Dict[str, Any], user: Dict[str, Any]) -> bool:
+    role = str(user.get("role", "")).upper()
+    if role == "PATIENT":
+        return row["patient_id"] == user.get("sub")
+    if (row.get("tenant_id") or "hosp_a") != (user.get("tenant_id") or "hosp_a"):
+        return False
+    if role == "DOCTOR":
+        return row["doctor_id"] == user.get("sub")
+    return role in {"PHARMACIST", "ADMIN"}
+
+
+def _save(conn, rx_id: str, **fields) -> None:
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    conn.execute(f"UPDATE prescriptions SET {cols} WHERE id = ?", (*fields.values(), rx_id))
+
+
+def _audit(user, action, rx_id, reasoning, patient_id, status="SUCCESS"):
+    registry.log_audit_event(
+        agent_id=user["sub"], role=str(user["role"]).upper(), action=action,
+        target_resource=f"MedicationRequest/{rx_id}", status=status, reasoning=reasoning,
+        patient_id=patient_id, tenant_id=user.get("tenant_id"),
+    )
+
+
+def amend_prescription(rx_id: str, user: Dict[str, Any], corrected_items: List[Dict[str, Any]], notes: str = "") -> Dict[str, Any]:
+    """
+    Correct misread fields, then RE-RUN every safety rule on the corrected items.
+    - Prescribing doctor: corrections count as confirmation -> pharmacist review.
+    - Pharmacist: corrections change the order, so the prescriber must confirm them.
+    """
+    role = str(user["role"]).upper()
+    if not corrected_items:
+        raise ValueError("corrected_items is required")
+    conn = get_db()
+    try:
+        row = _load_rx(conn, rx_id)
+        _same_tenant(row, user)
+        if row["status"] in TERMINAL or row["status"] == "PHARMACIST_VERIFIED":
+            raise ValueError(f"Prescription is {row['status']}; it can no longer be edited")
+        if role == "DOCTOR":
+            if row["doctor_id"] != user["sub"]:
+                raise PermissionError("Only the prescribing doctor can amend this prescription")
+        elif role != "PHARMACIST":
+            raise PermissionError("Only the prescriber or a pharmacist can amend")
+        state = _recheck(row, corrected_items, human_confirmed=True)
+        flags = state["safety_flags"]
+        if role == "PHARMACIST":
+            flags = flags + [{
+                "type": "PHARMACIST_CORRECTION", "severity": "PRESCRIBER_CONFIRMATION_REQUIRED",
+                "drug": "Prescription", "detail": f"Pharmacist {user['sub']} corrected fields; prescriber must confirm. {notes}".strip(),
+            }]
+            status = "PRESCRIBER_CONFIRMATION_REQUIRED"
+        else:
+            status = "NEEDS_PHARMACIST_REVIEW" if flags else "REVIEW_READY"
+        _save(conn, rx_id, resolved_items_json=json.dumps(state["resolved_items"]), safety_flags_json=json.dumps(flags),
+              interaction_status=state["interaction_status"], status=status, min_confidence=1.0,
+              pharmacist_notes=notes or row["pharmacist_notes"])
+        conn.commit()
+    finally:
+        conn.close()
+    _audit(user, "SAFERX_PRESCRIPTION_AMENDED", rx_id,
+           f"{role} amended {len(corrected_items)} items; safety re-run -> {status} ({len(flags)} flags)", row["patient_id"])
+    return get_prescription(rx_id)
+
+
+def review_prescription(rx_id: str, user: Dict[str, Any], decision: str, notes: str = "") -> Dict[str, Any]:
+    """
+    Strict workflow:
+      PRESCRIBER_CONFIRMATION_REQUIRED --CONFIRMED (prescribing doctor)--> NEEDS_PHARMACIST_REVIEW | REVIEW_READY
+      NEEDS_PHARMACIST_REVIEW | REVIEW_READY --VERIFIED (pharmacist; override note if HIGH/CRITICAL)--> PHARMACIST_VERIFIED
+      PHARMACIST_VERIFIED --DISPENSED (pharmacist)--> DISPENSED
+      any non-terminal --REJECTED (prescriber, pharmacist, admin)--> REJECTED
+    """
+    role = str(user["role"]).upper()
+    dec = decision.upper()
+    if dec == "APPROVED":
+        dec = "VERIFIED"
+    if dec not in {"CONFIRMED", "VERIFIED", "DISPENSED", "REJECTED"}:
+        raise ValueError("decision must be CONFIRMED, VERIFIED, DISPENSED or REJECTED")
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    try:
+        row = _load_rx(conn, rx_id)
+        _same_tenant(row, user)
+        cur = row["status"]
+        if cur in TERMINAL:
+            raise ValueError(f"Prescription is already {cur}")
+        flags = json.loads(row["safety_flags_json"] or "[]")
+
+        if dec == "REJECTED":
+            if role == "DOCTOR" and row["doctor_id"] != user["sub"]:
+                raise PermissionError("Only the prescribing doctor can reject as prescriber")
+            if role not in {"DOCTOR", "PHARMACIST", "ADMIN"}:
+                raise PermissionError("Not allowed")
+            if not notes.strip():
+                raise ValueError("A reason is required to reject")
+            _save(conn, rx_id, status="REJECTED", pharmacist_notes=notes, verified_by=user["sub"], verified_role=role, verified_at=now)
+            nxt = "REJECTED"
+        elif dec == "CONFIRMED":
+            if cur != "PRESCRIBER_CONFIRMATION_REQUIRED":
+                raise ValueError(f"Nothing to confirm (status {cur})")
+            if role != "DOCTOR" or row["doctor_id"] != user["sub"]:
+                raise PermissionError("Only the prescribing doctor can confirm unclear fields")
+            items = json.loads(row["resolved_items_json"] or row["extracted_items_json"] or "[]")
+            state = _recheck(row, items, human_confirmed=True)
+            flags = state["safety_flags"]
+            nxt = "NEEDS_PHARMACIST_REVIEW" if flags else "REVIEW_READY"
+            _save(conn, rx_id, status=nxt, safety_flags_json=json.dumps(flags), resolved_items_json=json.dumps(state["resolved_items"]),
+                  interaction_status=state["interaction_status"], min_confidence=1.0)
+        elif dec == "VERIFIED":
+            if cur not in {"NEEDS_PHARMACIST_REVIEW", "REVIEW_READY"}:
+                raise ValueError(f"Cannot verify a prescription in status {cur}")
+            if role != "PHARMACIST":
+                raise PermissionError("Only a pharmacist can verify")
+            serious = [f for f in flags if f.get("severity") in SERIOUS]
+            if serious and len(notes.strip()) < 10:
+                raise ValueError(f"{len(serious)} HIGH/CRITICAL flags: write an override justification (10+ characters) or reject")
+            nxt = "PHARMACIST_VERIFIED"
+            _save(conn, rx_id, status=nxt, pharmacist_notes=notes, verified_by=user["sub"], verified_role=role, verified_at=now,
+                  override_notes=notes if serious else None)
+        else:  # DISPENSED
+            if cur != "PHARMACIST_VERIFIED":
+                raise ValueError("Only pharmacist-verified prescriptions can be dispensed")
+            if role != "PHARMACIST":
+                raise PermissionError("Only a pharmacist can dispense")
+            nxt = "DISPENSED"
+            _save(conn, rx_id, status=nxt, dispensed_by=user["sub"], dispensed_at=now)
+        conn.commit()
+    finally:
+        conn.close()
+
+    _audit(user, "SAFERX_PRESCRIPTION_REVIEWED", rx_id, f"{role} {dec}: {cur} -> {nxt}. {notes}".strip(), row["patient_id"])
+    if nxt in {"PHARMACIST_VERIFIED", "DISPENSED", "REJECTED"}:
+        patient = patient_registry.get_patient(row["patient_id"]) or {}
+        msg = {
+            "PHARMACIST_VERIFIED": "Your prescription was checked by the pharmacist and is ready to collect.",
+            "DISPENSED": "Your medicines were dispensed. Open FHIRFlow to see dose instructions.",
+            "REJECTED": "Your prescription needs changes; the hospital will contact you.",
+        }[nxt]
+        send_patient_alert(patient_id=row["patient_id"], phone=patient.get("phone"), title=f"Prescription {rx_id}",
+                           message=msg, notif_type="SAFERX_STATUS")
+    return get_prescription(rx_id)
+
+
+def _rx_dict(r) -> Dict[str, Any]:
     return {
-        "id": result["rx_id"],
-        "patient_id": patient_id,
-        "status": result["workflow_status"],
-        "min_confidence": result["min_confidence"],
-        "interaction_status": result["interaction_status"],
-        "kb_version": SAFERX_KB_VERSION,
-        "items": result["resolved_items"],
-        "safety_flags": result["safety_flags"],
-        "fhir_bundle": result["fhir_bundle"],
+        "id": r["id"],
+        "patient_id": r["patient_id"],
+        "doctor_id": r["doctor_id"],
+        "tenant_id": r["tenant_id"],
+        "encounter_id": r["encounter_id"],
+        "uploaded_by": r["uploaded_by"],
+        "patient_age": r["patient_age"],
+        "patient_weight_kg": r["patient_weight_kg"],
+        "patient_allergies": json.loads(r["patient_allergies_json"] or "[]"),
+        "current_meds": json.loads(r["current_meds_json"] or "[]"),
+        "items": json.loads(r["resolved_items_json"] or r["extracted_items_json"] or "[]"),
+        "safety_flags": json.loads(r["safety_flags_json"] or "[]"),
+        "interaction_status": r["interaction_status"],
+        "kb_version": r["kb_version"],
+        "fhir_bundle": json.loads(r["fhir_bundle_json"] or "{}"),
+        "min_confidence": r["min_confidence"],
+        "status": r["status"],
+        "pharmacist_notes": r["pharmacist_notes"],
+        "override_notes": r["override_notes"],
+        "verified_by": r["verified_by"],
+        "verified_role": r["verified_role"],
+        "verified_at": r["verified_at"],
+        "dispensed_by": r["dispensed_by"],
+        "dispensed_at": r["dispensed_at"],
+        "created_at": r["created_at"],
     }
 
 
+def get_prescription(rx_id: str) -> Dict[str, Any]:
+    conn = get_db()
+    try:
+        return _rx_dict(_load_rx(conn, rx_id))
+    finally:
+        conn.close()
+
+
+def list_prescriptions(user: Dict[str, Any], status_filter: Optional[str] = None,
+                       patient_id: Optional[str] = None, encounter_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Patients see their own; doctors their own orders; pharmacists/admins their hospital's queue."""
+    role = str(user.get("role", "")).upper()
+    clauses, params = [], []
+    if role == "PATIENT":
+        clauses.append("patient_id = ?")
+        params.append(user["sub"])
+    else:
+        clauses.append("COALESCE(tenant_id, 'hosp_a') = ?")
+        params.append(user.get("tenant_id") or "hosp_a")
+        if role == "DOCTOR":
+            clauses.append("doctor_id = ?")
+            params.append(user["sub"])
+        elif role not in {"PHARMACIST", "ADMIN"}:
+            return []
+    if status_filter and status_filter != "ALL":
+        clauses.append("status = ?")
+        params.append(status_filter)
+    if patient_id:
+        clauses.append("patient_id = ?")
+        params.append(patient_id)
+    if encounter_id:
+        clauses.append("encounter_id = ?")
+        params.append(encounter_id)
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM prescriptions WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT 200", params
+        ).fetchall()
+    finally:
+        conn.close()
+    return [_rx_dict(r) for r in rows]
+
+
 def seed_demo_prescriptions() -> None:
-    """Seed realistic SafeRx demo prescriptions if table is empty."""
+    """Seed demo SafeRx prescriptions once (startup only)."""
     medicine_kb.ensure_medicine_kb_seeded()
     conn = get_db()
     try:
@@ -605,216 +946,29 @@ def seed_demo_prescriptions() -> None:
         conn.close()
     if cnt > 0:
         return
-
-    # Demo 1: 98% name confidence, 67% frequency confidence -> PRESCRIBER_CONFIRMATION_REQUIRED
+    full = lambda d, s, do, r, f, du: {"drug_name": d, "strength": s, "dose": do, "route": r, "frequency": f, "duration": du}
+    # 1. Unclear frequency (67%) -> prescriber must confirm (pat001: Penicillin allergy)
     run_saferx_pipeline(
-        patient_id="pat001",
-        doctor_id="doc001",
-        patient_age=42,
-        patient_weight_kg=68.0,
-        patient_allergies=["Penicillin"],
+        patient_id="pat001", prescriber_id="doc001",
+        raw_items=[{"raw_text": "Dolo 650 1 tab ?? daily x 3d", "drug_name": "Dolo", "strength": "650 mg", "formulation": "Tablet",
+                    "dose": "1 tablet", "route": "oral", "frequency": "unclear", "frequency_per_day": 2, "duration_days": 3,
+                    "confidence": full(0.98, 0.95, 0.94, 0.96, 0.67, 0.93)}],
+    )
+    # 2. pat002 takes Warfarin (registry) + Ecosprin, duplicate Paracetamol -> pharmacist review
+    run_saferx_pipeline(
+        patient_id="pat002", prescriber_id="doc001",
         raw_items=[
-            {
-                "raw_text": "Dolo 650 1 tab ?? daily x 3d",
-                "drug_name": "Dolo",
-                "strength": "650 mg",
-                "formulation": "Tablet",
-                "dose": "1 tablet",
-                "route": "oral",
-                "frequency": "unclear (67%)",
-                "frequency_per_day": 2,
-                "duration_days": 3,
-                "confidence": {
-                    "drug_name": 0.98,
-                    "strength": 0.95,
-                    "dose": 0.94,
-                    "route": 0.96,
-                    "frequency": 0.67,
-                    "duration": 0.93,
-                },
-            }
+            {"raw_text": "Ecosprin 150 mg OD", "drug_name": "Ecosprin", "strength": "150 mg", "formulation": "Tablet", "dose": "1 tablet",
+             "route": "oral", "frequency": "once daily", "frequency_per_day": 1, "duration_days": 30,
+             "confidence": full(0.96, 0.95, 0.95, 0.97, 0.94, 0.92)},
+            {"raw_text": "Dolo 650 BD", "drug_name": "Dolo", "strength": "650 mg", "formulation": "Tablet", "dose": "1 tablet",
+             "route": "oral", "frequency": "twice daily", "frequency_per_day": 2, "duration_days": 5,
+             "confidence": full(0.95, 0.94, 0.95, 0.96, 0.92, 0.91)},
+            {"raw_text": "Crocin 500 BD", "drug_name": "Crocin", "strength": "500 mg", "formulation": "Tablet", "dose": "1 tablet",
+             "route": "oral", "frequency": "twice daily", "frequency_per_day": 2, "duration_days": 5,
+             "confidence": full(0.94, 0.93, 0.95, 0.95, 0.91, 0.90)},
         ],
     )
-
-    # Demo 2: Duplicate Paracetamol + Warfarin/Ecosprin interaction -> NEEDS_PHARMACIST_REVIEW
-    run_saferx_pipeline(
-        patient_id="pat002",
-        doctor_id="doc001",
-        patient_age=58,
-        patient_weight_kg=72.0,
-        current_meds=["Warf"],
-        raw_items=[
-            {
-                "raw_text": "Ecosprin 150 mg OD",
-                "drug_name": "Ecosprin",
-                "strength": "150 mg",
-                "formulation": "Tablet",
-                "dose": "1 tablet",
-                "route": "oral",
-                "frequency": "once daily",
-                "frequency_per_day": 1,
-                "duration_days": 30,
-                "confidence": {
-                    "drug_name": 0.96,
-                    "strength": 0.95,
-                    "dose": 0.95,
-                    "route": 0.97,
-                    "frequency": 0.94,
-                    "duration": 0.92,
-                },
-            },
-            {
-                "raw_text": "Dolo 650 + Crocin 500",
-                "drug_name": "Dolo",
-                "strength": "650 mg",
-                "formulation": "Tablet",
-                "dose": "1 tablet",
-                "route": "oral",
-                "frequency": "twice daily",
-                "frequency_per_day": 2,
-                "duration_days": 5,
-                "confidence": {
-                    "drug_name": 0.95,
-                    "strength": 0.94,
-                    "dose": 0.95,
-                    "route": 0.96,
-                    "frequency": 0.92,
-                    "duration": 0.91,
-                },
-            },
-            {
-                "raw_text": "Crocin 500",
-                "drug_name": "Crocin",
-                "strength": "500 mg",
-                "formulation": "Tablet",
-                "dose": "1 tablet",
-                "route": "oral",
-                "frequency": "twice daily",
-                "frequency_per_day": 2,
-                "duration_days": 5,
-                "confidence": {
-                    "drug_name": 0.94,
-                    "strength": 0.93,
-                    "dose": 0.95,
-                    "route": 0.95,
-                    "frequency": 0.91,
-                    "duration": 0.90,
-                },
-            },
-        ],
-    )
-
-
-def list_prescriptions(status_filter: Optional[str] = None) -> List[Dict[str, Any]]:
-    seed_demo_prescriptions()
-    conn = get_db()
-    try:
-        if status_filter and status_filter != "ALL":
-            rows = conn.execute(
-                "SELECT * FROM prescriptions WHERE status = ? ORDER BY created_at DESC",
-                (status_filter,),
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM prescriptions ORDER BY created_at DESC").fetchall()
-    finally:
-        conn.close()
-
-    return [
-        {
-            "id": r["id"],
-            "patient_id": r["patient_id"],
-            "doctor_id": r["doctor_id"],
-            "patient_age": r["patient_age"],
-            "patient_weight_kg": r["patient_weight_kg"],
-            "patient_allergies": json.loads(r["patient_allergies_json"] or "[]"),
-            "current_meds": json.loads(r["current_meds_json"] or "[]"),
-            "items": json.loads(r["resolved_items_json"] or r["extracted_items_json"] or "[]"),
-            "safety_flags": json.loads(r["safety_flags_json"] or "[]"),
-            "interaction_status": r["interaction_status"],
-            "kb_version": r["kb_version"],
-            "fhir_bundle": json.loads(r["fhir_bundle_json"] or "{}"),
-            "min_confidence": r["min_confidence"],
-            "status": r["status"],
-            "pharmacist_notes": r["pharmacist_notes"],
-            "verified_by": r["verified_by"],
-            "verified_role": r["verified_role"],
-            "verified_at": r["verified_at"],
-            "created_at": r["created_at"],
-        }
-        for r in rows
-    ]
-
-
-def review_prescription(
-    rx_id: str,
-    actor_id: str,
-    actor_role: str,
-    decision: str,
-    notes: str = "",
-    corrected_items: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
-    """
-    Role-gated review:
-    - PRESCRIBER_CONFIRMATION_REQUIRED: DOCTOR or ADMIN confirms unclear instructions.
-    - NEEDS_PHARMACIST_REVIEW / REVIEW_READY: PHARMACIST or ADMIN verifies before dispensing.
-    """
-    role = actor_role.upper()
-    dec = decision.upper()
-    if dec not in {"VERIFIED", "APPROVED", "REJECTED", "CONFIRMED"}:
-        raise ValueError("Invalid review decision")
-
-    conn = get_db()
-    try:
-        row = conn.execute("SELECT * FROM prescriptions WHERE id = ?", (rx_id,)).fetchone()
-        if not row:
-            raise ValueError(f"Prescription {rx_id} not found")
-
-        current_status = row["status"]
-        if current_status == "PRESCRIBER_CONFIRMATION_REQUIRED" and role not in {"DOCTOR", "ADMIN"}:
-            raise PermissionError("Prescriber confirmation requires DOCTOR or ADMIN role.")
-        if current_status in {"NEEDS_PHARMACIST_REVIEW", "REVIEW_READY"} and role not in {"PHARMACIST", "ADMIN"}:
-            raise PermissionError("Pharmacist verification requires PHARMACIST or ADMIN role.")
-
-        if dec == "REJECTED":
-            next_status = "REJECTED"
-        elif current_status == "PRESCRIBER_CONFIRMATION_REQUIRED" and dec in {"CONFIRMED", "APPROVED"}:
-            # After doctor confirms unclear field, route to pharmacist final verification
-            next_status = "NEEDS_PHARMACIST_REVIEW"
-        else:
-            next_status = "PHARMACIST_VERIFIED"
-
-        verified_at = datetime.now(timezone.utc).isoformat()
-        items_json = json.dumps(corrected_items) if corrected_items is not None else row["resolved_items_json"]
-
-        conn.execute(
-            """
-            UPDATE prescriptions
-            SET status = ?, pharmacist_notes = ?, verified_by = ?, verified_role = ?, verified_at = ?, resolved_items_json = ?
-            WHERE id = ?
-            """,
-            (next_status, notes, actor_id, role, verified_at, items_json, rx_id),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    registry.log_audit_event(
-        agent_id=actor_id,
-        role=role,
-        action="SAFERX_PRESCRIPTION_REVIEWED",
-        target_resource=f"MedicationRequest/{rx_id}",
-        status="SUCCESS",
-        reasoning=f"{role} {dec} -> {next_status}: {notes or 'Verified'}",
-    )
-
-    return {
-        "id": rx_id,
-        "status": next_status,
-        "verified_by": actor_id,
-        "verified_role": role,
-        "verified_at": verified_at,
-        "notes": notes,
-    }
 
 
 def list_drugs() -> List[Dict[str, Any]]:

@@ -9,6 +9,7 @@ import {
 import AppShell, { NavItem } from '@/components/AppShell';
 import AgenticStudio from '@/components/AgenticStudio';
 import AgentRunner from '@/components/AgentRunner';
+import DoctorConsultHub from '@/components/fhirflow/DoctorConsultHub';
 import DoctorCalendarWidget from '@/components/DoctorCalendarWidget';
 import DoctorAnalyticsGraphs from '@/components/DoctorAnalyticsGraphs';
 import EhrVitalsWidget from '@/components/EhrVitalsWidget';
@@ -22,7 +23,7 @@ import {
   runDoctorClearanceAgent, runDoctorDispatchScanAgent, runDoctorReadinessAgent,
 } from '@/lib/api';
 
-type Section = 'studio' | 'today' | 'schedule' | 'patient' | 'agents';
+type Section = 'opd' | 'studio' | 'today' | 'schedule' | 'patient' | 'agents';
 
 const DOCTOR = { id: 'DOC001', name: 'Dr. Sarah Jenkins' };
 
@@ -34,7 +35,7 @@ interface Readiness {
 }
 
 export default function DoctorPage() {
-  const [section, setSection] = useState<Section>('studio');
+  const [section, setSection] = useState<Section>('opd');
   const [claimId, setClaimId] = useState('CLM001');
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [surgeries, setSurgeries] = useState<Surgery[]>([]);
@@ -118,6 +119,7 @@ export default function DoctorPage() {
   };
 
   const nav: NavItem<Section>[] = [
+    { id: 'opd', label: 'OPD consults', icon: Stethoscope, hint: 'Queue, consented records and safety-checked prescriptions' },
     { id: 'studio', label: 'Agentic Studio', icon: Sparkles, hint: 'Ask, book, order and run your clinical agents in one place' },
     { id: 'today', label: 'Today', icon: ClipboardCheck, badge: notifications.length, hint: 'Readiness, upcoming surgeries and notifications' },
     { id: 'schedule', label: 'Schedule', icon: CalendarDays, hint: 'Your week' },
@@ -143,6 +145,8 @@ export default function DoctorPage() {
 
   return (
     <AppShell role="DOCTOR" nav={nav} active={section} onNavigate={setSection}>
+      {section === 'opd' && <DoctorConsultHub />}
+
       {section === 'studio' && (
         <AgenticStudio
           role="DOCTOR"

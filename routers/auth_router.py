@@ -46,7 +46,11 @@ async def me(user: dict = Depends(get_current_user)):
 
 @router.get("/demo-users")
 async def demo_users():
-    """List demo accounts (without passwords) for login UI convenience."""
+    """List demo accounts (without passwords) for login UI convenience. Disabled outside demo mode."""
+    from config import DEMO_SEED
+
+    if not DEMO_SEED:
+        return {"users": []}
     return {
         "users": [
             {

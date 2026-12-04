@@ -476,6 +476,10 @@ def init_db():
 
     conn.commit()
 
+    # FHIRFlow 2.0 shared spine (patient registry columns, encounters, consent requests, ...)
+    from services import schema as _fhirflow_schema
+    _fhirflow_schema.apply(conn)
+
     # Seed Patients if Empty
     cursor.execute("SELECT COUNT(*) FROM patients")
     if cursor.fetchone()[0] == 0:

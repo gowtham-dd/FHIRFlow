@@ -4,13 +4,15 @@ import React, { useCallback, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
 import {
   Bell, CalendarDays, CheckCircle2, Clock, Globe, HeartPulse, Home, IndianRupee, Phone, PhoneIncoming,
-  ShieldCheck, Sparkles, Stethoscope, Wallet,
+  ShieldCheck, Sparkles, Stethoscope, Ticket, Wallet,
 } from 'lucide-react';
 import AppShell, { NavItem } from '@/components/AppShell';
 import AgenticStudio from '@/components/AgenticStudio';
 import LiveVoiceCall from '@/components/LiveVoiceCall';
 import PatientCalendarWidget from '@/components/PatientCalendarWidget';
 import PatientInsuranceWidget from '@/components/PatientInsuranceWidget';
+import PatientVisitHub from '@/components/fhirflow/PatientVisitHub';
+import { getStoredUser } from '@/lib/auth';
 import { Button, Card, CardHeader, EmptyState, PageHeader, StatusBadge, inputClass } from '@/components/ui';
 import {
   PatientNotification, PatientProfile, PendingVoiceCall,
@@ -18,11 +20,11 @@ import {
 } from '@/lib/api';
 import { PATIENT_TRANSLATIONS, PatientLang } from '@/lib/i18n/patient_translations';
 
-type Section = 'studio' | 'home' | 'visits' | 'coverage';
-const PATIENT_ID = 'pat001';
+type Section = 'today' | 'studio' | 'home' | 'visits' | 'coverage';
+const DEFAULT_PATIENT_ID = 'pat001';
 
 const DEFAULT_PROFILE: PatientProfile = {
-  id: PATIENT_ID,
+  id: DEFAULT_PATIENT_ID,
   first_name: 'Robert',
   last_name: 'Johnson',
   date_of_birth: '1958-11-30',
@@ -37,7 +39,8 @@ const DEFAULT_PROFILE: PatientProfile = {
 };
 
 export default function PatientPage() {
-  const [section, setSection] = useState<Section>('studio');
+  const [section, setSection] = useState<Section>('today');
+  const [PATIENT_ID] = useState(() => getStoredUser()?.user_id || DEFAULT_PATIENT_ID);
   const [lang, setLang] = useState<PatientLang>('en');
   const [profile, setProfile] = useState<PatientProfile>(DEFAULT_PROFILE);
   const [notifications, setNotifications] = useState<PatientNotification[]>([]);
@@ -57,7 +60,7 @@ export default function PatientPage() {
       setThreshold((cur) => (cur === 100000 ? p.cash_threshold || 100000 : cur));
     }
     setNotifications(n);
-  }, []);
+  }, [PATIENT_ID]);
 
   usePolling(load, 8000);
 
@@ -75,6 +78,7 @@ export default function PatientPage() {
   const remaining = Math.max(0, (profile.policy_limit || 0) - (profile.deductible_used || 0));
 
   const nav: NavItem<Section>[] = [
+    { id: 'today', label: "Today's visit", icon: Ticket, hint: 'Token, record access and prescriptions' },
     { id: 'studio', label: 'Ask my care assistant', icon: Sparkles, hint: 'Questions about your care, costs or symptoms' },
     { id: 'home', label: 'Home', icon: Home, badge: notifications.length, hint: 'Your care at a glance' },
     { id: 'visits', label: 'My visits', icon: CalendarDays, hint: t.visitCalendarTitle },
@@ -111,6 +115,8 @@ export default function PatientPage() {
           </Button>
         </div>
       )}
+
+      {section === 'today' && <PatientVisitHub />}
 
       {section === 'studio' && (
         <AgenticStudio

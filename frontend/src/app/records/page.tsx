@@ -2,405 +2,236 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, FileText, Lock, Search, ShieldCheck, Upload } from 'lucide-react';
-import { authFetch, getStoredUser, loginDemoUser, AuthUser } from '@/lib/auth';
+import { ArrowLeft, Download, Eye, FileText, Lock, Search, Upload } from 'lucide-react';
+import { AuthUser, authFetch, getStoredUser, loginDemoUser } from '@/lib/auth';
+import PatientVisitHub from '@/components/fhirflow/PatientVisitHub';
+import { Button, Card, CardHeader, EmptyState, inputClass } from '@/components/ui';
+import { Consent, RegistryPatient, ReportSummary, api, fmtTime, openReportFile, post } from '@/lib/fhirflow';
 
-interface ReportItem {
-  id: string;
-  patient_id: string;
-  report_type: string;
-  title: string;
-  ai_summary: string;
-  keywords: string;
-  consent_id?: string;
-  created_at: string;
-}
+const DEMO_ROLES = [
+  { id: 'pat001', label: 'Patient (Robert Johnson)' },
+  { id: 'doc001', label: 'Doctor (Dr. Jenkins)' },
+  { id: 'doc002', label: 'Doctor at another hospital' },
+  { id: 'lab001', label: 'Lab Tech' },
+];
 
-interface ConsentItem {
-  id: string;
-  patient_id: string;
-  grantee_id: string;
-  grantee_role: string;
-  report_ids: string[];
-  purpose: string;
-  status: string;
-  expires_at: string;
-}
-
-interface AuditItem {
-  id: number;
-  agent_id: string;
-  role: string;
-  action: string;
-  target_resource: string;
-  status: string;
-  reasoning: string;
-  timestamp: string;
-}
-
-export default function RecordsExchangePage() {
+export default function RecordsPage() {
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [query, setQuery] = useState('');
-  const [reports, setReports] = useState<ReportItem[]>([]);
-  const [consents, setConsents] = useState<ConsentItem[]>([]);
-  const [audits, setAudits] = useState<AuditItem[]>([]);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-
-  // Upload form
-  const [title, setTitle] = useState('HbA1c & Lipid Profile');
-  const [reportType, setReportType] = useState('LAB');
-  const [rawText, setRawText] = useState(
-    'Patient Aarav Sharma. HbA1c: 8.4% (Elevated, poorly controlled diabetes). LDL Cholesterol: 142 mg/dL. Hemoglobin: 11.8 g/dL.'
-  );
-  const [reportFile, setReportFile] = useState<File | null>(null);
-
-  // Detail & FHIR modal state
-  const [activeDetail, setActiveDetail] = useState<Record<string, unknown> | null>(null);
-  const [fhirBundle, setFhirBundle] = useState<Record<string, unknown> | null>(null);
-
-  // Consent form
-  const [granteeId, setGranteeId] = useState('doc001');
-  const [durationHours, setDurationHours] = useState(24);
-  const [selectedReportId, setSelectedReportId] = useState('*');
-
-  const loadAll = async (activeQuery = query) => {
-    const [repRes, conRes, audRes] = await Promise.all([
-      authFetch(`/api/reports/search?q=${encodeURIComponent(activeQuery)}`),
-      authFetch('/api/consents?patient_id=pat001'),
-      authFetch('/api/records/audit?limit=15'),
-    ]);
-    if (repRes.ok) {
-      const d = await repRes.json();
-      setReports(d.reports || []);
-    }
-    if (conRes.ok) {
-      const d = await conRes.json();
-      setConsents(d.consents || []);
-    }
-    if (audRes.ok) {
-      const d = await audRes.json();
-      setAudits(d.audit_events || []);
-    }
-  };
+  const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    const init = async () => {
-      let current = getStoredUser();
-      if (!current) {
-        current = await loginDemoUser('pat001', 'demo');
-      }
-      setUser(current);
-      await loadAll('');
-    };
-    init().catch((e) => setStatusMsg(String(e)));
+    const current = getStoredUser();
+    Promise.resolve(current || loginDemoUser('pat001')).then(setUser).catch((e) => setMsg(String(e)));
   }, []);
 
-  const switchRole = async (userId: string) => {
-    const next = await loginDemoUser(userId, 'demo');
-    setUser(next);
-    setStatusMsg(`Switched session to ${next.name} (${next.role})`);
-    await loadAll(query);
-  };
-
-  const handleUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    let res: Response;
-    if (reportFile) {
-      const fd = new FormData();
-      fd.append('patient_id', 'pat001');
-      fd.append('report_type', reportType);
-      fd.append('title', title);
-      fd.append('notes', rawText);
-      fd.append('file', reportFile);
-      res = await authFetch('/api/reports/upload-file', { method: 'POST', body: fd });
-    } else {
-      res = await authFetch('/api/reports/upload', {
-        method: 'POST',
-        body: JSON.stringify({
-          patient_id: 'pat001',
-          report_type: reportType,
-          title,
-          raw_text: rawText,
-        }),
-      });
-    }
-    if (res.ok) {
-      setStatusMsg('Report uploaded, PII-scrubbed, summarized, and indexed for FTS5 search.');
-      setReportFile(null);
-      await loadAll(query);
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setStatusMsg(err.detail || 'Upload failed');
-    }
-  };
-
-  const handleViewDetail = async (reportId: string) => {
-    const res = await authFetch(`/api/reports/${reportId}`);
-    if (res.ok) {
-      const d = await res.json();
-      setActiveDetail(d);
-      setFhirBundle(null);
-      await loadAll(query);
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setStatusMsg(err.detail || 'Access denied by consent gate');
-      await loadAll(query);
-    }
-  };
-
-  const handleExportFhir = async () => {
-    const res = await authFetch('/api/fhir/Patient/pat001/$everything');
-    if (res.ok) {
-      const b = await res.json();
-      setFhirBundle(b);
-      setActiveDetail(null);
-    }
-  };
-
-  const handleGrantConsent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await authFetch('/api/consents', {
-      method: 'POST',
-      body: JSON.stringify({
-        grantee_id: granteeId,
-        grantee_role: 'DOCTOR',
-        report_ids: [selectedReportId || '*'],
-        duration_hours: Number(durationHours),
-        purpose: 'OPD Specialist Consultation',
-      }),
-    });
-    if (res.ok) {
-      setStatusMsg(`Time-limited consent granted to ${granteeId} for ${durationHours}h.`);
-      await loadAll(query);
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setStatusMsg(err.detail || 'Consent grant failed (switch to Patient role pat001)');
-    }
-  };
-
-  const handleRevoke = async (consentId: string) => {
-    const res = await authFetch(`/api/consents/${consentId}/revoke`, { method: 'POST' });
-    if (res.ok) {
-      setStatusMsg(`Consent ${consentId} revoked immediately.`);
-      await loadAll(query);
-    }
+  const switchRole = async (id: string) => {
+    setMsg(null);
+    setUser(await loginDemoUser(id));
   };
 
   return (
     <div className="min-h-screen bg-zinc-50 px-6 py-8">
       <div className="mx-auto max-w-6xl space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <Link href="/login" className="inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900">
-              <ArrowLeft className="h-4 w-4" /> Workspaces
-            </Link>
-            <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
-              PSID-03 · Consent-Based Patient Record Exchange
-            </h1>
-            <p className="text-sm text-zinc-500">
-              Active User: <span className="font-medium text-zinc-900">{user?.name} ({user?.role})</span>
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => switchRole('pat001')} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-100">
-              Act as Patient (pat001)
-            </button>
-            <button onClick={() => switchRole('doc001')} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-100">
-              Act as Doctor (doc001)
-            </button>
-            <button onClick={() => switchRole('doc002')} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-100">
-              Act as Unconsented Doctor (doc002)
-            </button>
-            <button onClick={() => switchRole('lab001')} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-100">
-              Act as Lab Tech (lab001)
-            </button>
-          </div>
-        </div>
-
-        {statusMsg && (
-          <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm text-teal-800">
-            {statusMsg}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Upload & Auto-Summary */}
-          <form onSubmit={handleUpload} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
-            <div className="flex items-center gap-2 font-semibold text-zinc-900">
-              <Upload className="h-4 w-4 text-teal-600" /> Upload Report (Auto-Summarized & Indexed)
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Report Title"
-                className="col-span-2 rounded-lg border px-3 py-2 text-sm"
-                required
-              />
-              <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="rounded-lg border px-2 py-2 text-sm">
-                <option value="LAB">LAB</option>
-                <option value="IMAGING">IMAGING</option>
-                <option value="DISCHARGE">DISCHARGE</option>
-              </select>
-            </div>
-            <textarea
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              rows={2}
-              className="w-full rounded-lg border px-3 py-2 text-sm"
-              placeholder="Paste lab findings or optional notes..."
-            />
-            <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-2.5 text-xs space-y-1">
-              <div className="font-medium text-zinc-700">Optional: Upload PDF or Scanned Report Image (Gemini 3.8 Flash OCR)</div>
-              <input type="file" accept=".pdf,image/*" onChange={(e) => setReportFile(e.target.files?.[0] || null)} className="w-full text-[11px]" />
-            </div>
-            <button type="submit" className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700">
-              Upload & Generate Summary
-            </button>
-          </form>
-
-          {/* Grant Time-Limited Consent */}
-          <form onSubmit={handleGrantConsent} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
-            <div className="flex items-center gap-2 font-semibold text-zinc-900">
-              <Lock className="h-4 w-4 text-teal-600" /> Grant Time-Limited Access (Patient Only)
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <input
-                value={granteeId}
-                onChange={(e) => setGranteeId(e.target.value)}
-                placeholder="Doctor ID (e.g. doc001)"
-                className="rounded-lg border px-3 py-2 text-sm"
-              />
-              <input
-                value={selectedReportId}
-                onChange={(e) => setSelectedReportId(e.target.value)}
-                placeholder="Report ID or *"
-                className="rounded-lg border px-3 py-2 text-sm"
-              />
-              <input
-                type="number"
-                min={1}
-                value={durationHours}
-                onChange={(e) => setDurationHours(Number(e.target.value))}
-                placeholder="Hours"
-                className="rounded-lg border px-3 py-2 text-sm"
-              />
-            </div>
-            <button type="submit" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800">
-              Grant Consent
-            </button>
-
-            <div className="space-y-2 pt-2">
-              {consents.map((c) => (
-                <div key={c.id} className="flex items-center justify-between rounded-lg border bg-zinc-50 px-3 py-2 text-xs">
-                  <div>
-                    <span className="font-semibold">{c.grantee_id}</span> · Scope: {c.report_ids.join(', ')} ·{' '}
-                    <span className={c.status === 'ACTIVE' ? 'text-emerald-700 font-semibold' : 'text-rose-600 font-semibold'}>
-                      {c.status}
-                    </span>
-                  </div>
-                  {c.status === 'ACTIVE' && (
-                    <button type="button" onClick={() => handleRevoke(c.id)} className="rounded bg-rose-600 px-2 py-1 text-white hover:bg-rose-700">
-                      Revoke
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </form>
-        </div>
-
-        {/* Searchable Summaries */}
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 font-semibold text-zinc-900">
-              <FileText className="h-4 w-4 text-teal-600" /> Search Consented Reports by Auto-Generated Summary
-            </div>
-            <div className="flex gap-2">
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search summaries (e.g. HbA1c, anemia)..."
-                className="w-64 rounded-lg border px-3 py-1.5 text-sm"
-              />
-              <button onClick={() => loadAll(query)} className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-sm text-white">
-                <Search className="h-3.5 w-3.5" /> Search
+        <div>
+          <Link href="/login" className="inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900">
+            <ArrowLeft className="h-4 w-4" /> Workspaces
+          </Link>
+          <h1 className="mt-1 text-2xl font-semibold text-zinc-900">PSID-03 · Consent-Based Patient Record Exchange</h1>
+          <p className="text-sm text-zinc-500">Signed in as <b>{user?.name}</b> ({user?.role}, {user?.tenant_id})</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {DEMO_ROLES.map((r) => (
+              <button key={r.id} onClick={() => switchRole(r.id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.user_id === r.id ? 'bg-zinc-900 text-white' : 'bg-white hover:bg-zinc-100'}`}>
+                {r.label}
               </button>
-              <button onClick={handleExportFhir} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100">
-                Export FHIR Bundle
-              </button>
-            </div>
-          </div>
-          {reports.length === 0 ? (
-            <p className="text-sm text-zinc-500">No consented reports visible for {user?.user_id} matching this query.</p>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {reports.map((r) => (
-                <div key={r.id} className="rounded-xl border border-zinc-200 p-4">
-                  <div className="flex items-center justify-between text-xs text-zinc-500">
-                    <span>{r.id} · {r.report_type}</span>
-                    <span>Consent: {r.consent_id}</span>
-                  </div>
-                  <h3 className="mt-1 font-semibold text-zinc-900">{r.title}</h3>
-                  <p className="mt-1 text-sm text-zinc-700">{r.ai_summary}</p>
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <p className="text-xs text-zinc-500">Keywords: {r.keywords}</p>
-                    <button onClick={() => handleViewDetail(r.id)} className="text-xs font-semibold text-teal-700 hover:underline">
-                      View Full &amp; FHIR →
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {(activeDetail || fhirBundle) && (
-            <div className="rounded-xl border border-teal-200 bg-zinc-900 p-4 text-xs text-emerald-300 space-y-2">
-              <div className="flex items-center justify-between text-white">
-                <span className="font-semibold">
-                  {activeDetail ? `Full Report & FHIR DiagnosticReport (${String(activeDetail.id)})` : 'FHIR R4 Patient/$everything Bundle'}
-                </span>
-                <button onClick={() => { setActiveDetail(null); setFhirBundle(null); }} className="rounded bg-zinc-700 px-2 py-0.5 text-[11px]">
-                  Close
-                </button>
-              </div>
-              <pre className="max-h-72 overflow-auto">{JSON.stringify(activeDetail || fhirBundle, null, 2)}</pre>
-            </div>
-          )}
-        </div>
-
-        {/* Immutable Audit Trail */}
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center gap-2 font-semibold text-zinc-900">
-            <ShieldCheck className="h-4 w-4 text-teal-600" /> FHIR AuditEvent Access Log
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b text-zinc-500">
-                <tr>
-                  <th className="py-2">Actor</th>
-                  <th className="py-2">Action</th>
-                  <th className="py-2">Resource</th>
-                  <th className="py-2">Status</th>
-                  <th className="py-2">Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {audits.map((a) => (
-                  <tr key={a.id} className="border-b last:border-0">
-                    <td className="py-2 font-medium">{a.agent_id} ({a.role})</td>
-                    <td className="py-2">{a.action}</td>
-                    <td className="py-2">{a.target_resource}</td>
-                    <td className={`py-2 font-semibold ${a.status === 'DENIED' ? 'text-rose-600' : 'text-emerald-700'}`}>{a.status}</td>
-                    <td className="py-2 text-zinc-600">{a.reasoning}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            ))}
           </div>
         </div>
+        {msg && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">{msg}</div>}
+        {user?.role === 'PATIENT' && <PatientRecords user={user} />}
+        {user && ['DOCTOR', 'LAB_TECH', 'PHARMACIST'].includes(user.role) && <ClinicianRecords key={user.user_id} user={user} />}
       </div>
     </div>
   );
 }
 
+function PatientRecords({ user }: { user: AuthUser }) {
+  const [title, setTitle] = useState('');
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const upload = async () => {
+    setStatus(null);
+    try {
+      if (file) {
+        const fd = new FormData();
+        fd.append('patient_id', user.user_id);
+        fd.append('title', title);
+        fd.append('report_type', 'LAB');
+        fd.append('notes', text);
+        fd.append('file', file);
+        const res = await authFetch('/api/reports/upload-file', { method: 'POST', body: fd });
+        if (!res.ok) throw new Error((await res.json()).detail);
+      } else {
+        await post('/api/reports/upload', { patient_id: user.user_id, title, raw_text: text, report_type: 'LAB' });
+      }
+      setTitle('');
+      setText('');
+      setFile(null);
+      setStatus('Uploaded and summarized. Only you can see it until you approve a doctor.');
+    } catch (e) {
+      setStatus((e as Error).message);
+    }
+  };
+
+  const exportFhir = async () => {
+    const bundle = await api<object>(`/api/fhir/Patient/${user.user_id}/$everything`);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/fhir+json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${user.user_id}-fhir-bundle.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader icon={Upload} title="Add a report from another hospital or lab" subtitle="PDF or photo; the original is kept and summarized"
+          action={<Button size="sm" variant="secondary" icon={Download} onClick={exportFhir}>Download my FHIR record</Button>} />
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input className={inputClass} placeholder="Title (e.g. HbA1c — Apollo Labs)" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input className={inputClass} type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          <textarea className={`${inputClass} sm:col-span-2`} rows={2} placeholder="Optional notes / report text" value={text} onChange={(e) => setText(e.target.value)} />
+        </div>
+        <div className="mt-3 flex items-center gap-3">
+          <Button disabled={!title || (!file && !text)} onClick={upload}>Upload</Button>
+          {status && <span className="text-sm text-zinc-600">{status}</span>}
+        </div>
+      </Card>
+      <PatientVisitHub />
+    </div>
+  );
+}
+
+function ClinicianRecords({ user }: { user: AuthUser }) {
+  const [query, setQuery] = useState('');
+  const [matches, setMatches] = useState<RegistryPatient[]>([]);
+  const [patientId, setPatientId] = useState('');
+  const [q, setQ] = useState('');
+  const [reports, setReports] = useState<ReportSummary[] | null>(null);
+  const [consents, setConsents] = useState<Consent[]>([]);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [upTitle, setUpTitle] = useState('');
+  const [upFile, setUpFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (query.trim().length < 2) return;
+    const t = setTimeout(() => {
+      api<{ patients: RegistryPatient[] }>(`/api/registry/patients?q=${encodeURIComponent(query)}`)
+        .then((r) => setMatches(r.patients)).catch(() => setMatches([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const search = async (pid = patientId) => {
+    if (!pid) return;
+    setMsg(null);
+    try {
+      const r = await api<{ reports: ReportSummary[] }>(`/api/reports/search?patient_id=${encodeURIComponent(pid)}&q=${encodeURIComponent(q)}`);
+      setReports(r.reports);
+      const c = await api<{ consents: Consent[] }>(`/api/consents?patient_id=${encodeURIComponent(pid)}`);
+      setConsents(c.consents.filter((x) => x.status === 'ACTIVE'));
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+
+  const requestAccess = async () => {
+    try {
+      await post('/api/consent-requests', { patient_id: patientId, purpose: 'Clinical consultation', duration_hours: 24 });
+      setMsg('Request sent. The patient approves or denies it in their FHIRFlow app (WhatsApp alert sent).');
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+
+  const uploadForPatient = async () => {
+    if (!upFile) return;
+    const fd = new FormData();
+    fd.append('patient_id', patientId);
+    fd.append('title', upTitle);
+    fd.append('report_type', 'LAB');
+    fd.append('file', upFile);
+    const res = await authFetch('/api/reports/upload-file', { method: 'POST', body: fd });
+    const body = await res.json();
+    setMsg(res.ok ? `Uploaded ${body.title}; patient notified.` : body.detail);
+    if (res.ok) {
+      setUpTitle('');
+      setUpFile(null);
+      search();
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader icon={Search} title="Find a patient" subtitle="Search works on one patient at a time; you only see reports they shared with you" />
+        <div className="relative">
+          <input className={inputClass} placeholder="Name, patient ID or phone (your hospital's registry)" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {query.trim().length >= 2 && matches.length > 0 && (
+            <ul className="absolute z-10 mt-1 w-full rounded-lg border bg-white shadow">
+              {matches.map((m) => (
+                <li key={m.id}>
+                  <button className="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50" onClick={() => { setPatientId(m.id); setQuery(m.name); setMatches([]); search(m.id); }}>
+                    {m.name} <span className="text-xs text-zinc-500">· {m.id}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="mt-2 flex gap-2">
+          <input className={inputClass} placeholder="…or type a patient ID from another hospital (e.g. pat001)" value={patientId} onChange={(e) => setPatientId(e.target.value)} />
+          <input className={inputClass} placeholder="Keyword in summaries (optional)" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Button icon={Search} disabled={!patientId} onClick={() => search()}>Search</Button>
+        </div>
+        {msg && <p className="mt-3 rounded-lg bg-zinc-100 px-3 py-2 text-sm text-zinc-700">{msg}</p>}
+      </Card>
+
+      {patientId && reports !== null && (
+        <Card>
+          <CardHeader icon={Lock} title={`Reports of ${patientId}`}
+            subtitle={consents.length ? `Access until ${fmtTime(consents[0].expires_at)}` : 'No active consent from this patient'}
+            action={user.role !== 'LAB_TECH' && consents.length === 0 ? <Button size="sm" onClick={requestAccess}>Request access</Button> : undefined} />
+          {reports.length === 0 ? <EmptyState icon={FileText} title="Nothing visible" hint="Reports appear here once the patient approves your request." /> : (
+            <ul className="divide-y divide-zinc-100">
+              {reports.map((r) => (
+                <li key={r.id} className="flex items-start justify-between gap-3 py-3">
+                  <div>
+                    <div className="text-sm font-medium text-ink">{r.title} <span className="text-xs text-zinc-400">{r.report_type} · {fmtTime(r.created_at)}</span></div>
+                    <p className="text-sm text-zinc-600">{r.ai_summary}</p>
+                    <p className="text-xs text-zinc-400">Keywords: {r.keywords}</p>
+                  </div>
+                  {r.has_file && <Button size="sm" variant="secondary" icon={Eye} onClick={() => openReportFile(r.id).catch((e) => setMsg(e.message))}>Original</Button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {user.role === 'LAB_TECH' && patientId && (
+        <Card>
+          <CardHeader icon={Upload} title={`Upload a report for ${patientId}`} subtitle="Stored with the original file; patient is notified" />
+          <div className="flex flex-wrap gap-2">
+            <input className={inputClass} placeholder="Report title" value={upTitle} onChange={(e) => setUpTitle(e.target.value)} />
+            <input className={inputClass} type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" onChange={(e) => setUpFile(e.target.files?.[0] || null)} />
+            <Button disabled={!upTitle || !upFile} onClick={uploadForPatient}>Upload</Button>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}

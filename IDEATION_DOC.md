@@ -1,84 +1,263 @@
-# FHIRFlow 2.0 — Ideation & Architecture Document (IDEATHON 2026)
+# FHIRFlow 2.0 — Ideation, Architecture & Progress (IDEATHON 2026)
 
-**Unified Clinical Visit & Consent OS** covering:
+**A plug-in Clinical Visit OS** that a hospital adds to the system it already runs, covering one patient's whole OPD visit:
+
 - **PSID-01:** Smart OPD Queue Manager with Wait-Time Prediction
-- **PSID-02:** Prescription Digitizer with Drug Interaction Checker
+- **PSID-02:** Prescription Digitizer with Drug Interaction Checker (SafeRx)
 - **PSID-03:** Consent-Based Patient Record Exchange
 
----
-
-## 1. Executive Summary & Core Thesis
-In Indian clinics and hospitals, **OPD Queue delays (PSID-01)**, **paper-file record silos (PSID-03)**, and **illegible/unsafe prescriptions (PSID-02)** happen sequentially during the *same* patient visit. Building three disconnected apps fails because staff won't switch tools and patient identity breaks across them.
-
-**FHIRFlow 2.0** unifies all three on **one shared Security, Consent, Audit, and Event Spine** inside the existing FastAPI + Next.js + Google Gemini platform:
-1. **Before Consultation (PSID-01 — Smart OPD Queue Intelligence Platform):** Plugin-based OPD queue management with **two deployment modes** (Mode A: lightweight HMS integration plugin; Mode B: standalone OPD UI), a **continuous ETL pipeline** (Extract → Transform → Load → Predict → Learn → Validated Retrain → Deploy), live wait-time & consultation-duration prediction, rule-gated walk-in rebalancing, and SMS/WhatsApp patient alerts.
-2. **During Consultation (PSID-03):** Patient-controlled, time-limited, report-specific consent; auto-generated 2-sentence clinical summaries searchable via FTS5; FHIR R4 Bundle export; and immutable `AuditEvent` logging.
-3. **After Consultation (PSID-02 — SafeRx):** LangChain + LangGraph pipeline using **Gemini `gemini-3.8-flash` multimodal** for per-field extraction (90% per-field confidence threshold), a **Universal Medicine Knowledge Base** with controlled `PENDING_VERIFICATION` → Pharmacist `VERIFIED` contributions, deterministic safety rules (interactions, duplicate ingredients, allergies, age/weight/missing weight), and FHIR R4 (`MedicationRequest`, `Medication`, `Task`, `AuditEvent`) provenance.
+> **Status (5 Dec 2026):** working prototype. The three modules are connected through one patient registry and one visit (`Encounter`). 13 backend tests pass. See [Section 10](#10-progress-tracker) for what is done and [Section 11](#11-pending-work) for what is pending.
 
 ---
 
-## 2. Stakeholder Value (Hospital, Admin, Doctor, Patient, Lab, Pharmacist)
-- **Hospital & Admin:** Cuts OPD walk-outs via live wait-time visibility + auto-rebalancing; enforces real JWT RBAC (`auth.py`, `registry.py`) and produces an immutable `fhir_audit_events` compliance trail.
-- **Doctor:** Searches consented patient reports by short AI summaries in seconds (`GET /api/reports/search`), avoids waiting-room interruptions, and gets deterministic dosage/interaction safety alerts.
-- **Patient:** Receives live token & WhatsApp/SMS updates (`services/notification_gateway.py`), grants/revokes time-limited report access (`POST /api/consents`), and inspects who accessed their records (`GET /api/records/audit`).
-- **Lab Tech & Pharmacist:** Lab Tech uploads reports that auto-summarize and index; Doctor confirms low-confidence (`< 0.90`) prescription fields and Pharmacist verifies flagged interactions, allergies, and new medicine submissions (`/pharmacist`).
+## 1. Core Thesis
+
+In Indian OPDs, **queue delays (PSID-01)**, **paper-file record silos (PSID-03)** and **illegible or unsafe prescriptions (PSID-02)** happen one after another in the *same* visit. Three separate apps fail: staff won't switch tools and the patient's identity breaks between them.
+
+FHIRFlow puts all three on **one shared spine**: one patient registry, one visit record, one consent gate, one audit trail, FHIR R4 output.
+
+**Design rule:** *AI reads and summarizes → deterministic rules decide safety and access → clinicians sign off.* Gemini never makes a clinical or consent decision.
 
 ---
 
-## 3. Product & Service Model
-- **B2B SaaS Tiers:** Clinic Starter (OPD + Rx Safety), Hospital Growth (+ Consent Exchange + Lab Portal), Enterprise/District Network (+ FHIR R4 API + Claims/Pre-Op).
-- **API-as-a-Service (PaaS):** Existing HMS platforms can integrate Consent (`/api/consents`, `/api/fhir/Patient/{id}/$everything`), Rx Safety (`/api/prescriptions/digitize`), and Wait-Time Prediction (`/api/opd/predict-wait`) without replacing their billing system.
+## 2. How One Visit Flows
+
+```
+Reception / HMS check-in ──► Token + live wait (WhatsApp) ──► Doctor starts consult
+        │                                                         │
+        │                                            Visit (Encounter) opens
+        │                                                         │
+        │                     Doctor requests record access ◄─────┤
+        │                     Patient approves on phone           │
+        │                     (which reports, how long)           │
+        │                                                         ▼
+        │                     Consented reports + originals ──► Doctor writes Rx
+        │                                                         │
+        │                     Safety engine uses the patient's    │
+        │                     registry allergies, meds, age, weight
+        │                                                         ▼
+        └──► Late doctor? Staff approve a rebalance      Pharmacist verifies ──► Dispensed
+                                                                  │
+                         Patient sees status + full access log ◄──┘
+```
+
+| Step | Who | Screen |
+|---|---|---|
+| Check in (registered patient, booked slot or walk-in) | Receptionist / HMS connector / patient | `/opd`, patient "Today's visit" |
+| Live token, people ahead, wait, delay note | Patient | `/patient` → Today's visit |
+| Call → start consult (opens the visit) → complete | Doctor | `/doctor` → OPD consults |
+| Request access → approve / deny / revoke | Doctor → Patient | `/doctor`, `/patient`, `/records` |
+| Write prescription, linked to the visit | Doctor | `/doctor` visit panel |
+| Confirm unclear fields / verify / dispense | Prescriber / Pharmacist | `/doctor`, `/pharmacist` |
+| Rebalance when a doctor is late | Receptionist approves | `/opd` |
 
 ---
 
-## 4. Google Technologies Used (GDG SKASC Ideathon 2026 Requirement)
-- **Google Gemini (`gemini-3.5-flash`):** Generates concise 2-sentence clinical summaries + search keywords for uploaded reports (PSID-03).
-- **Gemini `gemini-3.8-flash` Vision (Multimodal):** Extracts structured prescription line items with per-field confidence and medicine packaging label details via LangChain + LangGraph (PSID-02).
-- **Gemini Live API (`gemini-3.1-flash-live-preview`):** Real-time patient voice assistant (`voice_live.py`).
-- **Google Cloud Run / Firebase Hosting:** Containerized FastAPI + Next.js deployment target.
+## 3. Stakeholder Value
+
+- **Patient:** live token and wait on phone + WhatsApp; decides who sees which reports and for how long; revokes any time; sees every access, including blocked attempts; sees prescription status in plain words.
+- **Doctor:** one visit screen with the patient's allergies, medicines, age and weight, consented reports (AI summary + original file) and a prescription that is safety-checked before it leaves.
+- **Pharmacist:** a queue with explained flags; overriding a HIGH/CRITICAL flag needs a written justification; corrections re-run all safety rules.
+- **Reception:** registry search or quick registration, booked-slot priority, staff-approved rebalancing.
+- **Hospital admin:** plug-in connector to the existing HMS, module on/off switches, tamper-evident audit trail, emergency-access review.
 
 ---
 
-## 5. Implemented Architecture & Key Files
-- **Security & DB Spine:** `config.py` (WAL-mode SQLite), `auth.py` (HS256 JWT + `require_role` `Depends`), `registry.py` (fixed RBAC matrix + `fhir_audit_events`), `routers/auth_router.py`.
-- **PSID-03 (Record Exchange):** `services/consent_service.py`, `routers/records_router.py`, `frontend/src/app/records/page.tsx`.
-- **PSID-02 (SafeRx Digitizer & Safety):** `services/rx_safety.py` (LangGraph + Gemini `gemini-3.8-flash` + ATS Guardrails + PII Anonymizer), `services/medicine_kb.py` (Universal Medicine KB + controlled contribution queue), `routers/rx_router.py`, `frontend/src/app/pharmacist/page.tsx`.
-- **PSID-01 (Smart OPD Queue Intelligence):** `services/opd_service.py` (synthetic-telemetry Ridge regressor + late-doctor rebalancing), `services/notification_gateway.py`, `routers/opd_router.py`, `frontend/src/app/opd/page.tsx`.
-- **Automated Verification:** `tests/test_security_and_consent.py`, `tests/test_rx_safety.py`, `tests/test_opd_queue.py`.
+## 4. Google Technologies Used
+
+| Technology | Model (configurable) | Role |
+|---|---|---|
+| Gemini Flash multimodal | `gemini-3.8-flash` (`GEMINI_OCR_MODEL`) | Reads handwritten prescriptions with per-field confidence; reads scanned reports; reads medicine packaging labels |
+| Gemini Flash text | `gemini-3.5-flash` (`GEMINI_MODEL`) | 2-sentence clinical summaries + search keywords for every report |
+| Gemini Live API | `gemini-3.1-flash-live-preview` (`GEMINI_LIVE_MODEL`) | Real-time patient voice assistant (`voice_live.py`) |
+| Cloud Run + Firebase Hosting | — | Deployment target: FastAPI engine + Next.js portals |
+
+Guardrails on every Gemini call: PII is anonymized before sending (`PIIAnonymizer`), inputs pass `ATSGuardrails`, and no decision is delegated to the model. Without `GEMINI_API_KEY` the app falls back to rule-based output.
 
 ---
 
-## 6. Deep-Dive: PSID-01 — Smart OPD Queue Intelligence Platform
-- **Two Integration Modes:**
-  - **Mode A (Existing HMS Hospitals):** `Hospital HMS → Integration Plugin (API/CSV/DB connector) → OPD Intelligence Engine` — adds queue intelligence without replacing existing billing/HMS software.
-  - **Mode B (Clinics Without HMS):** `Standalone OPD UI → OPD Intelligence Engine` — provides token generation, live staff dashboard, and patient alerts directly.
-- **Continuous ETL & Controlled Learning Loop:**
-  1. **Extract & Transform:** Continuously ingests OPD events (`arrival_time`, `service_start`, `service_end`, `service_type`, `doctor_id`, `department`) and computes actual waiting times, consultation durations, arrival hour/day, and peak-hour load.
-  2. **Load & Predict:** Stores validated events in each hospital's isolated dataset while the currently approved model serves live wait-time predictions.
-  3. **Learn, Retrain & Deploy:** Completed consultations enrich the hospital-specific training set; periodic threshold-based retraining evaluates the candidate model on validation data and promotes it **only if validation error improves** (preventing unstable real-time weight drift).
-- **Intelligent Queue Optimization:** Detects overloaded queues and recommends/executes eligible `WALK_IN` patient reassignment to available doctors in the same department (subject to hospital rules and staff approval), notifying patients immediately via SMS/WhatsApp.
+## 5. Architecture & Key Files
+
+| Layer | Files |
+|---|---|
+| Config & security | `config.py` (env, CORS, IST clock, demo/prod switches), `auth.py` (HS256 JWT, `require_role`, demo identities), `app.py` (secure-by-default `/api` auth middleware) |
+| Shared clinical spine | `services/patient_registry.py`, `services/encounter_service.py`, `services/schema.py` (migrations), `registry.py` (RBAC + hash-chained `fhir_audit_events`), `services/modules.py`, `routers/clinical_router.py`, `routers/deps.py` |
+| PSID-01 OPD | `services/opd_service.py`, `routers/opd_router.py`, `services/notification_gateway.py` (Twilio WhatsApp/SMS or local log), `frontend/src/app/opd/page.tsx` |
+| PSID-02 SafeRx | `services/rx_safety.py` (LangGraph pipeline + safety engine + workflow), `services/medicine_kb.py`, `routers/rx_router.py`, `frontend/src/app/pharmacist/page.tsx` |
+| PSID-03 Records | `services/consent_service.py`, `routers/records_router.py`, `frontend/src/app/records/page.tsx` |
+| Plug-in connector | `routers/connector_router.py` (`/api/connector/v1/*`, `X-Connector-Key`) |
+| Portals | `frontend/src/components/fhirflow/PatientVisitHub.tsx`, `DoctorConsultHub.tsx`, `frontend/src/lib/fhirflow.ts` |
+| Tests | `tests/test_security_and_consent.py`, `tests/test_rx_safety.py`, `tests/test_opd_queue.py` |
+| Ops | `scripts/reset_demo_data.py` (backs up the DB, then clears demo tables) |
+
+Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tailwind.
 
 ---
 
-## 7. Deep-Dive: PSID-02 — SafeRx (Multimodal Rx Digitizer & Deterministic Drug Safety Guard)
-- **Strict Separation of Concerns:** Gemini `gemini-3.8-flash` (via LangChain + LangGraph) extracts structured line items and per-field confidence signals; **never** makes clinical safety decisions or silently guesses unclear handwriting.
-- **90% Per-Field Confidence Gate:** Evaluates `drug_name`, `strength`, `dose`, `route`, `frequency`, and `duration` individually. Any field `< 0.90` routes to `PRESCRIBER_CONFIRMATION_REQUIRED` (Doctor/Prescriber confirmation) rather than hiding behind an average line score.
-- **Universal Medicine Knowledge Base (`services/medicine_kb.py`):**
-  - Seeded with **137 verified Indian brand/formulation entries**, **42 dosage rules**, and **21 interaction pairs**, separating canonical generics, brands, strengths, and formulations (`Dolo 650` Tablet ≠ `Dolo 500` Tablet ≠ `Dolo Syrup`).
-  - **Controlled Contribution Workflow:** Users can submit new medicines (with optional Gemini packaging label extraction via `/api/medicines/extract-label`) as `PENDING_VERIFICATION`, which stay excluded from clinical resolution until a **Pharmacist or Admin** verifies and publishes them (`medicine_change_log` + `AuditEvent`).
-  - **Inline OCR Correction Editor:** Doctors and Pharmacists can edit misread fields directly in `/pharmacist` before confirming or verifying.
-- **Deterministic Safety Engine (`services/rx_safety.py`):**
-  - Checks **drug–drug interactions** (distinguishing `INTERACTION_FOUND`, `NO_KNOWN_INTERACTION_IN_CHECKED_DATABASE`, and `INTERACTION_DATA_UNAVAILABLE`), **duplicate active ingredients**, **patient allergies**, **pediatric/weight limits**, and **missing patient weight**.
-  - Generates **FHIR R4 Bundles** (`MedicationRequest`, `Medication`, `Task`) with `kb_version` and full `AuditEvent` provenance. SafeRx supports professional sign-off and never auto-authorizes dispensing.
+## 6. PSID-01 — Smart OPD Queue
+
+- **Daily, per-hospital queues.** Tokens reset each local (IST) day; numbering per department per day; one active token per patient per doctor.
+- **Registered patients only.** Name and phone come from the registry, not free text.
+- **Booked slots are honoured.** A booked patient who arrives within 15 minutes of the slot is served by slot time; walk-ins by arrival.
+- **Wait estimate** = patients ahead + the remaining time of the patient currently with the doctor + the doctor's reported delay. The estimate comes from `predict_wait_minutes()`, currently a **baseline formula** ready to be swapped for a trained model.
+- **Strict status flow:** `WAITING → CALLED → IN_CONSULTATION → COMPLETED` (or `NO_SHOW`). Starting a consult opens the visit; completing closes it.
+- **Real learning data.** Completed visits record the *actual* wait (start − check-in) and consult time; the HMS connector loads historical visits after validating them.
+- **Late-doctor rebalancing needs staff approval.** Above the delay threshold (15 min), FHIRFlow proposes moving walk-ins from the back of the queue to the least-loaded on-time doctor in the same department, only while it shortens their wait. Reception approves or rejects; moved patients are notified.
+- **Privacy:** only staff see the hospital queue; patients see only their own token and position.
+
+## 7. PSID-02 — SafeRx
+
+- **Gemini reads, rules decide.** Extraction gives per-field confidence; any field below **90%** goes to `PRESCRIBER_CONFIRMATION_REQUIRED`.
+- **Patient context comes from the registry:** age (from date of birth), weight, allergies and current medicines. There are no silent defaults; missing data raises a flag:
+  - `MISSING_PATIENT_AGE`, `MISSING_PATIENT_WEIGHT` (children and elderly)
+  - `ALLERGY_STATUS_UNKNOWN` when allergies were never recorded ("never asked" is not "no allergies")
+- **Safety rules:** drug–drug interactions, duplicate active ingredients, allergies including **drug classes** (penicillin, cephalosporin, sulfa, NSAID, macrolide, fluoroquinolone, statin), pediatric contraindications, daily dose limits (weight-based for children).
+- **Strict workflow (no backdoors):**
+
+| From | Action | Who | To |
+|---|---|---|---|
+| `PRESCRIBER_CONFIRMATION_REQUIRED` | Confirm | **Prescribing doctor only** | `NEEDS_PHARMACIST_REVIEW` / `REVIEW_READY` |
+| `NEEDS_PHARMACIST_REVIEW` / `REVIEW_READY` | Verify (justification required if HIGH/CRITICAL) | Pharmacist | `PHARMACIST_VERIFIED` |
+| `PHARMACIST_VERIFIED` | Dispense | Pharmacist | `DISPENSED` |
+| any non-final | Reject (reason required) | Prescriber / pharmacist / admin | `REJECTED` (final) |
+
+- **Corrections (`/amend`) re-run every safety rule.** A pharmacist's correction sends the prescription back to the prescriber to confirm.
+- A pharmacist entering a paper prescription must name a doctor registered at the hospital. Patients cannot create prescriptions.
+- **Medicine knowledge base:** 137 Indian brand/strength entries, 42 dosage rules, 21 interaction pairs. New medicines stay `PENDING_VERIFICATION` until a **different** pharmacist or admin verifies them (four-eyes rule).
+- FHIR R4 Bundle: `Medication`, `MedicationRequest` (with requester and visit), `Task`.
+
+## 8. PSID-03 — Consent-Based Record Exchange
+
+- **Request → approve flow.** The doctor requests access from the visit screen; the patient gets a WhatsApp alert and approves or denies in the app, choosing which reports and for how long (1 hour to 7 days).
+- **Consent gate (deterministic):** access requires an `ACTIVE`, unexpired consent whose grantee **and role** match the requester and whose scope covers the report. Patients and the uploader of a report also have access. Grantees must be real clinical staff.
+- **Original files are stored** and served only through the consent gate.
+- **Searches are per patient.** One audited `RECORD_SEARCH` event per search, not a fake `DENIED` event for every hidden report.
+- **Emergency access:** a doctor gives a written reason (15+ characters); access lasts 1 hour, the patient is notified, and an admin reviews it (justified or not; "not justified" revokes it).
+- **FHIR export:** `Patient`, consented `DiagnosticReport`s, `Consent`, and (for the patient or an admin) `AuditEvent`.
+- AI summaries are made from PII-anonymized text and indexed in SQLite FTS5.
+
+## 9. Plug-in Model & Security Spine
+
+**Add FHIRFlow to an existing hospital in 3 steps**
+
+1. **Deploy:** one FastAPI container (Cloud Run or on-premises) + Next.js portals.
+2. **Connect:** the admin creates a connector key; the HMS calls:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/connector/v1/patients` | Upsert patients (HMS IDs namespaced per hospital, e.g. `hosp_a-778`) |
+| `POST /api/connector/v1/doctors` | Upsert doctors on OPD duty |
+| `POST /api/connector/v1/checkins` | HMS check-in → FHIRFlow token + WhatsApp alert |
+| `POST /api/connector/v1/visits` / `visits/csv` | Completed visits → validated learning data (rejects are reported per row) |
+| `GET /api/connector/v1/queue` | Live queue + wait estimates for HMS display boards |
+
+3. **Switch on modules:** `PUT /api/admin/modules/{OPD|CONSENT|SAFERX}` per hospital; a module that is off returns 403.
+
+**Security spine**
+
+- Every `/api` route needs a valid JWT except a short public list (login, demo users, wait estimator, medicine search, connector with its own key).
+- Role- and hospital-scoped access on every route (patients see only themselves; doctors only their own queue, visits and prescriptions).
+- CORS limited to the app's own addresses. In production the server refuses to start with the default JWT secret, and demo accounts and seed data are off.
+- **Tamper-evident audit:** `fhir_audit_events` is append-only (database triggers block UPDATE/DELETE) and hash-chained; admins can verify it with `GET /api/records/audit/verify`. Events carry `patient_id` and `tenant_id`, so each patient sees exactly their own trail.
 
 ---
 
-## 8. Deep-Dive: PSID-03 — Consent-Based Patient Record Exchange
-- **Role-Separated Workflow:** `LAB_TECH` and `PATIENT` upload lab/imaging/discharge reports (PDF, image, or text); `PATIENT` controls time-limited, report-scoped access; `DOCTOR` searches and inspects only consented records.
-- **Privacy-First Auto-Summarization:**
-  - Scanned report images are read via **Gemini `gemini-3.8-flash` multimodal**, and text is scrubbed through **`PIIAnonymizer` + `ATSGuardrails`** before generating a concise **2-sentence clinical summary + keywords**.
-  - Summaries are indexed in SQLite **FTS5 (`reports_fts`)** for instant keyword search (`GET /api/reports/search`).
-- **Deterministic Consent Gate & Audit Trail:**
-  - `check_access()` strictly enforces `status == 'ACTIVE'`, `expires_at > now`, and `report_id` scope—never delegated to an LLM.
-  - Every upload, consent grant, revocation, allowed read (`SUCCESS`), and blocked read (`DENIED`) is recorded in `fhir_audit_events`, with full **FHIR R4 `Bundle` (`DiagnosticReport`, `AuditEvent`)** export and an interactive report/FHIR viewer on `/records`.
+## 10. Progress Tracker
 
+### Done
+
+| Area | Item |
+|---|---|
+| Spine | Single patient registry used by all modules; consistent demo identities |
+| Spine | Visit (`Encounter`) linking token → consent → prescription |
+| Spine | Secure-by-default API, role and hospital scoping, restricted CORS, production guards |
+| Spine | Hash-chained, append-only audit log with per-patient view and verify endpoint |
+| PSID-01 | Daily per-hospital queue, booked-slot priority, strict status flow, real wait capture |
+| PSID-01 | Staff-approved rebalancing proposals; patient-only token view; doctor directory |
+| PSID-02 | Registry-driven patient context; unknown-data flags; allergy classes |
+| PSID-02 | Strict workflow, amend with re-check, override justification, dispensing, four-eyes KB rule |
+| PSID-03 | Access request/approve flow, original file storage, per-patient search, emergency access + review, full FHIR bundle |
+| Plug-in | HMS connector (JSON + CSV), per-hospital API keys, module switches |
+| Portals | Patient "Today's visit" and Doctor "OPD consults" screens; reworked `/opd`, `/records`, `/pharmacist` |
+| Quality | 13 backend tests covering security, consent, SafeRx workflow, queue, visit linking and connector |
+| Pitch | Ideathon deck and PDF (`IDEATHON-2026-FHIRFlow.pptx` / `.pdf`) |
+
+### Partly done
+
+| Item | What's missing |
+|---|---|
+| Wait-time prediction | Baseline formula; trained model not built (data pipeline is ready) |
+| Late-doctor detection | Reported manually; not linked to rosters or doctor check-in |
+| Cross-hospital exchange | Consent works across hospitals in one deployment; ABHA lookup exists but isn't part of the flow |
+| Admin tools | Emergency review, module switches, connector keys and audit verify exist as APIs only (no screens) |
+| Localization | New patient screens are English only |
+
+---
+
+## 11. Pending Work
+
+### P1 — idea and pitch (before judging)
+
+1. **Reposition PSID-03 around ABDM.** Position FHIRFlow as the plug-in that makes a hospital ABDM-ready (HIP/HIU), not a replacement for ABDM's consent manager.
+2. **Evidence:** add 2–3 published figures on Indian OPD waits and prescription errors; run a small OCR test (20–30 real prescriptions) and report per-field accuracy and how often prescriptions go back to the doctor.
+3. **Clean up scope:** the README and backend title still describe the old claims/surgery product.
+
+### P2 — complete the visit workflow
+
+| # | Item | Why |
+|---|---|---|
+| 1 | Diagnosis and notes in the visit | Prescriptions have no stated reason; there is no visit summary |
+| 2 | Lab orders from the visit, results linked back | The "order test → result → doctor" loop is missing |
+| 3 | Doctor inbox for pending confirmations | A pharmacist's correction can sit unnoticed |
+| 4 | WhatsApp "reply YES" consent + OTP/ABHA login | Approval currently needs the web app; logins are demo passwords |
+| 5 | Guardian / caregiver consent | Children and dependent elderly patients can't consent |
+| 6 | Verifiable QR prescription | Patients who buy medicines outside can't prove the prescription |
+| 7 | Queues beyond the doctor (registration, billing, lab, pharmacy) | Most real OPD waiting happens there |
+| 8 | Self check-in (QR/kiosk), token display board, slot reminders | Front-desk load, fewer no-shows |
+| 9 | Patient opt-out of reassignment; rebalancing across departments | Patient choice and flexibility |
+| 10 | Admin screens for the APIs listed above; Hindi and Tamil for the new screens | Usability |
+
+### P3 — production readiness
+
+- PostgreSQL, backups, encrypted file storage with virus scanning, and per-hospital ID namespaces for doctors and patients.
+- Identity provider / SSO, OTP login, login rate limiting, token revocation, no tokens in `localStorage`.
+- ABDM integration (HIP/HIU, consent artefacts via the gateway); FHIR validated against NRCeS/ABDM profiles; HL7v2/FHIR-based connector option.
+- **Medicine knowledge base coverage:** a licensed or CDSCO-sourced interaction and dosing database, per-dose limits, and a maintenance owner.
+- Regulatory: SaMD assessment under India's Medical Devices Rules; DPDP Act compliance (notices, retention, erasure, breach process, WhatsApp opt-in, Gemini data residency).
+- Trained wait-time model with a shared starting model for new hospitals (cold start).
+- Real-time push instead of 5-second polling; frontend and end-to-end tests in CI.
+
+---
+
+## 12. Known Limitations (be ready for these questions)
+
+- The medicine KB is small, so "no known interaction" usually means "not in our database".
+- OCR accuracy on Indian handwriting and the calibration of Gemini's confidence scores are untested.
+- Consent exchange is not yet interoperable with ABDM.
+- Demo data and demo passwords are on in development (`FHIRFLOW_DEMO_SEED`).
+
+---
+
+## 13. Run & Demo
+
+```bash
+# Backend (port 5000) — first start takes ~1 min in dev
+.venv/Scripts/python.exe app.py
+# Frontend (port 3000)
+cd frontend && npm run dev
+# Tests
+.venv/Scripts/python.exe -m pytest tests -q
+# Fresh demo data (backs up data/claims.db first), then restart the backend
+.venv/Scripts/python.exe scripts/reset_demo_data.py --yes
+```
+
+Demo accounts (password `demo`): patients `pat001`–`pat006` · doctors `doc001`, `doc003`, `doc004`, `doc005`, `doc006` (hospital A), `doc002` (hospital B) · `recep001` · `pharm001` · `lab001` · `admin001`. Development connector key: `dev-hosp-a-connector-key`.
+
+**5-minute demo path:**
+1. `/doctor` (doc001): start Robert's consult; prescribe Augmentin → CRITICAL penicillin allergy from the registry.
+2. `/patient` (pat001): live token, consents, prescription status, access log.
+3. `/opd` (recep001): "+25m Delay" on Dr. Jenkins → approve the rebalance proposal.
+4. `/records` (doc005): request access to `pat004` → `/patient` (pat004): approve.
+5. `/pharmacist` (pharm001): verify with an override justification → dispense.
+
+Key environment variables: `GEMINI_API_KEY`, `FHIRFLOW_JWT_SECRET`, `FHIRFLOW_ENV=production`, `FHIRFLOW_CORS_ORIGINS`, `FHIRFLOW_DEMO_SEED`, `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER`.

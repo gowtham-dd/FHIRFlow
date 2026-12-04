@@ -538,6 +538,10 @@ def verify_new_medicine(
         row = conn.execute("SELECT * FROM medicine_brands WHERE id = ?", (med_id,)).fetchone()
         if not row:
             raise ValueError(f"Medicine {med_id} not found")
+        if row["status"] != "PENDING_VERIFICATION":
+            raise ValueError(f"Medicine is already {row['status']}")
+        if row["submitted_by"] == actor_id:
+            raise PermissionError("A second person must verify a medicine you submitted (four-eyes rule).")
         conn.execute(
             "UPDATE medicine_brands SET status = ?, verified_by = ? WHERE id = ?",
             (norm, actor_id, med_id),

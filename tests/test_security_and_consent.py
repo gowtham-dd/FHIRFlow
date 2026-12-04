@@ -1,104 +1,112 @@
-from tests.conftest import get_token
+from tests.conftest import auth_headers
 
 
 def test_unauthenticated_and_role_denial(client):
-    # Unauthenticated requests must be rejected
     assert client.get("/api/consents").status_code == 401
     assert client.get("/api/pharmacist/queue").status_code == 401
     assert client.get("/api/opd/queue").status_code == 401
 
-    # Patient cannot access pharmacist queue
-    pat_tok = get_token(client, "pat001")
-    res = client.get("/api/pharmacist/queue", headers={"Authorization": f"Bearer {pat_tok}"})
-    assert res.status_code == 403
+    pat = auth_headers(client, "pat001")
+    assert client.get("/api/pharmacist/queue", headers=pat).status_code == 403
+    assert client.get("/api/opd/queue", headers=pat).status_code == 403  # patients never see other patients
+    assert client.get("/api/records/audit", headers=auth_headers(client, "doc001")).status_code == 403
+    # patient cannot read another patient's registry profile or ABHA links
+    assert client.get("/api/registry/patients/pat002", headers=pat).status_code == 403
+    assert client.get("/api/patients/mpi/ABHA-1002", headers=pat).status_code == 403
 
 
-def test_psid03_consent_search_revoke_and_audit(client):
-    pat_tok = get_token(client, "pat001")
-    doc1_tok = get_token(client, "doc001")
-    doc2_tok = get_token(client, "doc002")
+def test_consent_request_approve_search_file_revoke_and_audit(client):
+    pat = auth_headers(client, "pat001")
+    lab = auth_headers(client, "lab001")
+    doc = auth_headers(client, "doc005")
 
-    # 1. Patient uploads a report (auto-summarized & FTS5 indexed)
+    # Lab uploads the original PDF-like file for a registered patient; it is stored
     up = client.post(
-        "/api/reports/upload",
-        headers={"Authorization": f"Bearer {pat_tok}"},
-        json={
-            "patient_id": "pat001",
-            "report_type": "LAB",
-            "title": "Cardiac Troponin & HbA1c Panel",
-            "raw_text": "Troponin I elevated at 0.42 ng/mL. HbA1c 8.4% indicating poor glycemic control.",
-        },
+        "/api/reports/upload-file", headers=lab,
+        data={"patient_id": "pat001", "report_type": "LAB", "title": "Troponin Panel",
+              "notes": "Troponin I elevated at 0.42 ng/mL"},
+        files={"file": ("troponin.txt", b"Troponin I elevated at 0.42 ng/mL", "text/plain")},
     )
     assert up.status_code == 200, up.text
     report_id = up.json()["id"]
-    assert up.json()["ai_summary"]
+    assert up.json()["has_file"] is True
 
-    # 2. Unconsented doctor cannot search or view the report
-    s_unauth = client.get(
-        "/api/reports/search?q=Troponin",
-        headers={"Authorization": f"Bearer {doc2_tok}"},
-    )
-    assert s_unauth.status_code == 200
-    assert s_unauth.json()["count"] == 0
+    # Unknown patients are rejected
+    bad = client.post("/api/reports/upload", headers=lab,
+                      json={"patient_id": "nobody", "title": "x", "raw_text": "y"})
+    assert bad.status_code == 400
 
-    d_unauth = client.get(
-        f"/api/reports/{report_id}",
-        headers={"Authorization": f"Bearer {doc2_tok}"},
-    )
-    assert d_unauth.status_code == 403
+    # Clinicians must name the patient; without consent they see nothing
+    assert client.get("/api/reports/search?q=Troponin", headers=doc).status_code == 400
+    s0 = client.get("/api/reports/search?q=Troponin&patient_id=pat001", headers=doc)
+    assert s0.json()["count"] == 0
+    assert client.get(f"/api/reports/{report_id}", headers=doc).status_code == 403
 
-    # 3. Patient grants time-limited consent to doc001 for this specific report
-    grant = client.post(
-        "/api/consents",
-        headers={"Authorization": f"Bearer {pat_tok}"},
-        json={
-            "grantee_id": "doc001",
-            "grantee_role": "DOCTOR",
-            "report_ids": [report_id],
-            "duration_hours": 12,
-        },
-    )
-    assert grant.status_code == 200, grant.text
-    consent_id = grant.json()["id"]
+    # Doctor requests access -> patient sees it -> approves only this report for 12h
+    req = client.post("/api/consent-requests", headers=doc, json={"patient_id": "pat001", "purpose": "Chest pain review"})
+    assert req.status_code == 200, req.text
+    pending = client.get("/api/consent-requests?status=PENDING", headers=pat).json()["requests"]
+    assert [r["id"] for r in pending] == [req.json()["id"]]
+    dec = client.post(f"/api/consent-requests/{req.json()['id']}/decide", headers=pat,
+                      json={"decision": "APPROVE", "report_ids": [report_id], "duration_hours": 12})
+    assert dec.status_code == 200, dec.text
+    consent_id = dec.json()["consent"]["id"]
 
-    # 4. Consented doc001 can search by summary & export FHIR bundle
-    s_ok = client.get(
-        "/api/reports/search?q=Troponin",
-        headers={"Authorization": f"Bearer {doc1_tok}"},
-    )
-    assert s_ok.status_code == 200
-    assert s_ok.json()["count"] == 1
-    assert s_ok.json()["reports"][0]["id"] == report_id
+    s1 = client.get("/api/reports/search?q=Troponin&patient_id=pat001", headers=doc)
+    assert s1.json()["count"] == 1
+    f = client.get(f"/api/reports/{report_id}/file", headers=doc)
+    assert f.status_code == 200 and b"Troponin" in f.content
 
-    fhir = client.get(
-        "/api/fhir/Patient/pat001/$everything",
-        headers={"Authorization": f"Bearer {doc1_tok}"},
-    )
-    assert fhir.status_code == 200
-    assert fhir.json()["resourceType"] == "Bundle"
-    assert fhir.json()["total"] == 1
+    bundle = client.get("/api/fhir/Patient/pat001/$everything", headers=doc).json()
+    kinds = {e["resource"]["resourceType"] for e in bundle["entry"]}
+    assert {"Patient", "DiagnosticReport", "Consent"} <= kinds
 
-    # 5. Patient revokes consent -> doc001 immediately loses access
-    rev = client.post(
-        f"/api/consents/{consent_id}/revoke",
-        headers={"Authorization": f"Bearer {pat_tok}"},
-    )
-    assert rev.status_code == 200
-    assert rev.json()["status"] == "REVOKED"
+    # Revoke -> immediate loss of access
+    assert client.post(f"/api/consents/{consent_id}/revoke", headers=pat).json()["status"] == "REVOKED"
+    assert client.get(f"/api/reports/{report_id}", headers=doc).status_code == 403
 
-    after_rev = client.get(
-        f"/api/reports/{report_id}",
-        headers={"Authorization": f"Bearer {doc1_tok}"},
-    )
-    assert after_rev.status_code == 403
+    # Patient audit: own events only, both SUCCESS and DENIED, and search does not spam DENIED rows
+    events = client.get("/api/records/audit", headers=pat).json()["audit_events"]
+    assert all(e["patient_id"] == "pat001" for e in events)
+    statuses = {e["status"] for e in events}
+    assert "SUCCESS" in statuses and "DENIED" in statuses
+    denied = [e for e in events if e["status"] == "DENIED"]
+    assert len(denied) == 2  # the two direct report opens, not one per searched row
 
-    # 6. Audit trail contains both SUCCESS and DENIED events
-    audit = client.get(
-        "/api/records/audit?limit=20",
-        headers={"Authorization": f"Bearer {pat_tok}"},
-    )
-    assert audit.status_code == 200
-    statuses = {e["status"] for e in audit.json()["audit_events"]}
-    assert "SUCCESS" in statuses
-    assert "DENIED" in statuses
 
+def test_consent_validation_and_emergency_access(client):
+    pat = auth_headers(client, "pat001")
+    # unknown grantee / role mismatch / foreign report are refused
+    assert client.post("/api/consents", headers=pat, json={"grantee_id": "ghost"}).status_code == 400
+    assert client.post("/api/consents", headers=pat, json={"grantee_id": "pharm001", "grantee_role": "DOCTOR"}).status_code == 400
+
+    doc = auth_headers(client, "doc003")
+    short = client.post("/api/consents/emergency", headers=doc, json={"patient_id": "pat002", "reason": "urgent"})
+    assert short.status_code == 400
+    ok = client.post("/api/consents/emergency", headers=doc,
+                     json={"patient_id": "pat002", "reason": "Unconscious in ER, need anticoagulation history"})
+    assert ok.status_code == 200 and ok.json()["consent_type"] == "EMERGENCY"
+
+    admin = auth_headers(client, "admin001")
+    review = client.get("/api/consents/emergency", headers=admin).json()["emergency_access"]
+    assert review and review[0]["id"] == ok.json()["id"]
+    assert client.post(f"/api/consents/emergency/{ok.json()['id']}/review", headers=admin,
+                       json={"outcome": "JUSTIFIED"}).status_code == 200
+
+
+def test_audit_chain_is_tamper_evident(client):
+    import sqlite3
+    import config
+    import registry
+
+    client.post("/api/consents", headers=auth_headers(client, "pat001"), json={"grantee_id": "doc001"})
+    assert registry.verify_audit_chain()["valid"] is True
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        conn.execute("UPDATE fhir_audit_events SET status = 'X'")
+        raised = False
+    except sqlite3.DatabaseError:
+        raised = True
+    finally:
+        conn.close()
+    assert raised, "audit rows must be append-only"

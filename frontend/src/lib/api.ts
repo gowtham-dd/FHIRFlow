@@ -8,6 +8,16 @@ export function getApiBaseUrl(): string {
   return API_BASE_URL;
 }
 
+/** fetch() that attaches the signed-in user's JWT (every /api route requires it). */
+export function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers || {});
+  if (typeof window !== 'undefined') {
+    const token = localStorage.getItem('fhirflow_jwt');
+    if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+  }
+  return fetch(input, { ...init, headers });
+}
+
 export interface DashboardStats {
   total_claims: number;
   approved: number;
@@ -84,7 +94,7 @@ export interface LangSmithMetrics {
 
 export async function fetchStats(): Promise<DashboardStats> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/stats`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/stats`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -94,7 +104,7 @@ export async function fetchStats(): Promise<DashboardStats> {
 
 export async function fetchClaims(): Promise<Claim[]> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/claims`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/claims`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -106,7 +116,7 @@ export async function fetchClaims(): Promise<Claim[]> {
 
 export async function fetchPolicyUpdates(): Promise<PolicyUpdate[]> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/policy-updates`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/policy-updates`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -118,7 +128,7 @@ export async function fetchPolicyUpdates(): Promise<PolicyUpdate[]> {
 
 export async function fetchTickets(): Promise<EscalationTicket[]> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/tickets`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/tickets`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -133,7 +143,7 @@ export async function uploadClaimFile(file: File): Promise<{ batch_id: string; c
   formData.append('file', file);
 
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/upload`, {
+    const res = await apiFetch(`${getApiBaseUrl()}/api/upload`, {
       method: 'POST',
       body: formData,
     });
@@ -147,7 +157,7 @@ export async function uploadClaimFile(file: File): Promise<{ batch_id: string; c
 
 export async function fetchWorkflows(): Promise<Array<{ id: string; claim_id: string; status: string; current_step: string; start_time: string }>> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/workflows`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/workflows`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -157,7 +167,7 @@ export async function fetchWorkflows(): Promise<Array<{ id: string; claim_id: st
 
 export async function fetchWorkflowMessages(workflowId: string): Promise<WorkflowStatusResponse> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/workflow/${workflowId}/messages`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/workflow/${workflowId}/messages`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -167,7 +177,7 @@ export async function fetchWorkflowMessages(workflowId: string): Promise<Workflo
 
 export async function sendVoiceResponse(workflowId: string, response: 'YES' | 'NO'): Promise<void> {
   try {
-    await fetch(`${getApiBaseUrl()}/api/workflow/${workflowId}/voice-response`, {
+    await apiFetch(`${getApiBaseUrl()}/api/workflow/${workflowId}/voice-response`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ response }),
@@ -179,7 +189,7 @@ export async function sendVoiceResponse(workflowId: string, response: 'YES' | 'N
 
 export async function fetchLangSmithStatus(): Promise<LangSmithStatus> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/langsmith/status`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/langsmith/status`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -189,7 +199,7 @@ export async function fetchLangSmithStatus(): Promise<LangSmithStatus> {
 
 export async function fetchLangSmithMetrics(): Promise<LangSmithMetrics> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/langsmith/metrics`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/langsmith/metrics`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -199,7 +209,7 @@ export async function fetchLangSmithMetrics(): Promise<LangSmithMetrics> {
 
 export async function fetchSurgeryReadiness(claimId: string) {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/surgery-readiness/${claimId}`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/surgery-readiness/${claimId}`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Fallback default
@@ -220,7 +230,7 @@ export async function fetchSurgeryReadiness(claimId: string) {
 }
 
 export async function submitLabResultApi(data: { claim_id: string; test_name: string; result_value: string; tech_id: string }) {
-  const res = await fetch(`${API_BASE_URL}/api/lab/submit`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/lab/submit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -231,7 +241,7 @@ export async function submitLabResultApi(data: { claim_id: string; test_name: st
 
 export async function fetchHospitalEvents(limit: number = 50) {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/events?limit=${limit}`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/events?limit=${limit}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.events || [];
@@ -244,7 +254,7 @@ export async function fetchHospitalEvents(limit: number = 50) {
 
 export async function fetchBottleneckTrace(patientId: string = 'pat001') {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/bottleneck/trace?patient_id=${patientId}`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/bottleneck/trace?patient_id=${patientId}`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Fallback default
@@ -311,7 +321,7 @@ export interface ScanOrder {
 
 export async function fetchDoctors(): Promise<Doctor[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/doctors`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/doctors`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.doctors || [];
@@ -329,7 +339,7 @@ export async function fetchDoctors(): Promise<Doctor[]> {
 
 export async function fetchSurgeries(): Promise<Surgery[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/surgeries`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/surgeries`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.surgeries || [];
@@ -344,7 +354,7 @@ export async function fetchSurgeries(): Promise<Surgery[]> {
 }
 
 export async function bookSurgeryApi(surgeryData: Partial<Surgery>) {
-  const res = await fetch(`${API_BASE_URL}/api/surgeries/book`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/surgeries/book`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(surgeryData),
@@ -355,7 +365,7 @@ export async function bookSurgeryApi(surgeryData: Partial<Surgery>) {
 
 export async function fetchScans(): Promise<ScanOrder[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/scans`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/scans`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.scans || [];
@@ -370,7 +380,7 @@ export async function fetchScans(): Promise<ScanOrder[]> {
 }
 
 export async function orderScanApi(scanData: Partial<ScanOrder>) {
-  const res = await fetch(`${API_BASE_URL}/api/scans/order`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/scans/order`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(scanData),
@@ -380,7 +390,7 @@ export async function orderScanApi(scanData: Partial<ScanOrder>) {
 }
 
 export async function completeScanApi(scanId: string, resultSummary: string) {
-  const res = await fetch(`${API_BASE_URL}/api/scans/complete`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/scans/complete`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ scan_id: scanId, result_summary: resultSummary }),
@@ -391,7 +401,7 @@ export async function completeScanApi(scanId: string, resultSummary: string) {
 
 export async function runDoctorReadinessAgent(claimId: string = 'CLM001') {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/doctor/agent/readiness`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/doctor/agent/readiness`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ claim_id: claimId })
@@ -422,7 +432,7 @@ export async function runDoctorReadinessAgent(claimId: string = 'CLM001') {
 
 export async function runDoctorClearanceAgent(patientId: string = 'pat001', asaClass: string = 'ASA_II') {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/doctor/agent/clearance`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/doctor/agent/clearance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patient_id: patientId, asa_class: asaClass })
@@ -446,7 +456,7 @@ export async function runDoctorClearanceAgent(patientId: string = 'pat001', asaC
 
 export async function runDoctorDispatchScanAgent(payload: { doctor_name: string; patient_name: string; scan_name: string; priority: string }) {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/doctor/agent/dispatch-scan`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/doctor/agent/dispatch-scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -469,7 +479,7 @@ export async function runDoctorDispatchScanAgent(payload: { doctor_name: string;
 
 export async function sendDoctorAiChatPrompt(prompt: string, doctorId: string = 'DOC001') {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/doctor/chat`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/doctor/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt, doctor_id: doctorId })
@@ -523,7 +533,7 @@ export interface DoctorNotification {
 
 export async function fetchHospitalCapacity(): Promise<HospitalCapacity> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/admin/hospital-capacity`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/admin/hospital-capacity`, { cache: 'no-store' });
     if (res.ok) return await res.json();
   } catch (e) {
     // Fallback
@@ -537,7 +547,7 @@ export async function fetchHospitalCapacity(): Promise<HospitalCapacity> {
 export async function fetchOtRequests(status?: string): Promise<OtBookingRequest[]> {
   try {
     const url = status ? `${API_BASE_URL}/api/admin/ot-requests?status=${status}` : `${API_BASE_URL}/api/admin/ot-requests`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await apiFetch(url, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.ot_requests || [];
@@ -552,7 +562,7 @@ export async function fetchOtRequests(status?: string): Promise<OtBookingRequest
 }
 
 export async function decideOtRequest(requestId: string, decision: 'APPROVED' | 'REJECTED', adminNotes?: string) {
-  const res = await fetch(`${API_BASE_URL}/api/admin/ot-requests/${requestId}/decision`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/admin/ot-requests/${requestId}/decision`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decision, admin_notes: adminNotes })
@@ -570,7 +580,7 @@ export async function createAdminOperation(payload: {
   scheduled_time: string;
   duration_mins?: number;
 }) {
-  const res = await fetch(`${API_BASE_URL}/api/admin/operations/create`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/admin/operations/create`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -581,7 +591,7 @@ export async function createAdminOperation(payload: {
 
 export async function fetchDoctorNotifications(doctorId: string = 'DOC001'): Promise<DoctorNotification[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/doctor/${doctorId}/notifications`, { cache: 'no-store' });
+    const res = await apiFetch(`${API_BASE_URL}/api/doctor/${doctorId}/notifications`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.notifications || [];
@@ -594,7 +604,7 @@ export async function fetchDoctorNotifications(doctorId: string = 'DOC001'): Pro
 
 export async function runOperationClaimsAgent() {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/admin/agent/operation-claims`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/admin/agent/operation-claims`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -619,7 +629,7 @@ export async function runOperationClaimsAgent() {
 
 export async function runResourceOptimizerAgent() {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/admin/agent/resource-optimizer`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/admin/agent/resource-optimizer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -642,7 +652,7 @@ export async function runResourceOptimizerAgent() {
 
 export async function approveInsurancePreauth(claimId: string = 'CLM001') {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/admin/insurance/approve`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/admin/insurance/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ claim_id: claimId })
@@ -656,7 +666,7 @@ export async function approveInsurancePreauth(claimId: string = 'CLM001') {
 
 export async function sendAdminChatPrompt(prompt: string) {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/admin/chat`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/admin/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt })
@@ -678,7 +688,7 @@ export async function sendAdminChatPrompt(prompt: string) {
 export async function runTestClaimWorkflow() {
 
   try {
-    const res = await fetch(`${API_BASE_URL}/api/admin/run-test-claim`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/admin/run-test-claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -724,7 +734,7 @@ export interface PatientNotification {
 
 export async function fetchPatients(): Promise<PatientRecord[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/patients`);
+    const res = await apiFetch(`${API_BASE_URL}/api/patients`);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.patients) && data.patients.length > 0) {
@@ -743,7 +753,7 @@ export async function fetchPatients(): Promise<PatientRecord[]> {
 
 export async function ingestPatientDocument(document_text: string, filename: string = 'Nurse_Intake_Note.txt') {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/patients/ingest-document`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/patients/ingest-document`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ document_text, filename })
@@ -771,7 +781,7 @@ export async function ingestPatientDocument(document_text: string, filename: str
 
 export async function addPatient(patientData: Partial<PatientRecord>) {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/patients/add`, {
+    const res = await apiFetch(`${API_BASE_URL}/api/patients/add`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patientData)
@@ -786,7 +796,7 @@ export async function addPatient(patientData: Partial<PatientRecord>) {
 export async function fetchPatientNotifications(patientId: string): Promise<PatientNotification[]> {
   let list: PatientNotification[] = [];
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/patient/${patientId}/notifications`);
+    const res = await apiFetch(`${getApiBaseUrl()}/api/patient/${patientId}/notifications`);
     if (res.ok) {
       const data = await res.json();
       list = data.notifications || [];
@@ -826,7 +836,7 @@ export interface PatientProfile {
 
 export async function fetchPatientProfile(patientId: string = 'pat001'): Promise<PatientProfile> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/patient/profile/${patientId}`);
+    const res = await apiFetch(`${getApiBaseUrl()}/api/patient/profile/${patientId}`);
     if (res.ok) return await res.json();
   } catch (e) {
     // Network fallback
@@ -850,7 +860,7 @@ export async function fetchPatientProfile(patientId: string = 'pat001'): Promise
 
 export async function updateCashThreshold(patientId: string, cash_threshold: number) {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/patient/threshold/update`, {
+    const res = await apiFetch(`${getApiBaseUrl()}/api/patient/threshold/update`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patient_id: patientId, cash_threshold })
@@ -864,7 +874,7 @@ export async function updateCashThreshold(patientId: string, cash_threshold: num
 
 export async function sendPatientChatPrompt(patientId: string, message: string, cash_threshold: number, lang: string = 'en') {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/patient/chat`, {
+    const res = await apiFetch(`${getApiBaseUrl()}/api/patient/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patient_id: patientId, message, cash_threshold, lang })
@@ -902,7 +912,7 @@ export interface PendingVoiceCall {
 export async function fetchPendingVoiceCalls(patientId?: string): Promise<PendingVoiceCall[]> {
   try {
     const q = patientId ? `?patient_id=${encodeURIComponent(patientId)}` : '';
-    const res = await fetch(`${getApiBaseUrl()}/api/voice/pending${q}`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/voice/pending${q}`, { cache: 'no-store' });
     if (!res.ok) return [];
     const data = await res.json();
     return data.calls || [];
@@ -929,7 +939,7 @@ export interface AuditEvent {
 
 export async function fetchAuditTrail(limit: number = 40): Promise<AuditEvent[]> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/audit-trail?limit=${limit}`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/audit-trail?limit=${limit}`, { cache: 'no-store' });
     if (!res.ok) return [];
     const data = await res.json();
     return data.audit_events || [];

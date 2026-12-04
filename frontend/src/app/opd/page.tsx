@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { usePolling } from '@/lib/usePolling';
+import { RegistryPatient, api, post } from '@/lib/fhirflow';
 import Link from 'next/link';
 import {
   Activity,
@@ -10,12 +12,15 @@ import {
   Cpu,
   Database,
   RefreshCw,
+  Shuffle,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { authFetch, getStoredUser, loginDemoUser, AuthUser } from '@/lib/auth';
 
 interface DoctorState {
   doctor_id: string;
+  doctor_name?: string;
   department: string;
   avg_consult_mins: number;
   delay_mins: number;
@@ -49,6 +54,16 @@ interface EtlStats {
   avg_actual_consult: number;
 }
 
+interface Proposal {
+  id: string;
+  from_doctor_id: string;
+  from_doctor_name?: string;
+  to_doctor_id: string;
+  to_doctor_name?: string;
+  delay_mins: number;
+  tokens: { token_id: string; token_number: string; patient_name: string; current_wait_mins: number; status: string }[];
+}
+
 interface AlertItem {
   id: string;
   patient_id: string;
@@ -69,9 +84,15 @@ export default function OpdQueuePage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busyEtl, setBusyEtl] = useState(false);
 
-  const [patientName, setPatientName] = useState('Aarav Sharma');
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [patientQuery, setPatientQuery] = useState('');
+  const [matches, setMatches] = useState<RegistryPatient[]>([]);
+  const [patient, setPatient] = useState<RegistryPatient | null>(null);
   const [doctorId, setDoctorId] = useState('doc001');
   const [visitType, setVisitType] = useState('WALK_IN');
+  const [slot, setSlot] = useState('');
+  const [newP, setNewP] = useState<{ first_name: string; last_name: string; phone: string; date_of_birth: string } | null>(null);
 
   const loadQueue = async () => {
     const res = await authFetch('/api/opd/queue');
@@ -82,13 +103,36 @@ export default function OpdQueuePage() {
       setModelInfo(d.model_info || null);
       setEtlStats(d.etl_stats || null);
       setAlerts(d.recent_alerts || []);
+      setProposals(d.proposals || []);
+    }
+  };
+  usePolling(() => (user ? loadQueue() : undefined), 5000, user?.user_id);
+
+  const guard = async (fn: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await fn();
+      await loadQueue();
+    } catch (e) {
+      setError((e as Error).message);
     }
   };
 
   useEffect(() => {
+    const q = patientQuery.trim();
+    if (!user || q.length < 2) return;
+    const t = setTimeout(() => {
+      api<{ patients: RegistryPatient[] }>(`/api/registry/patients?q=${encodeURIComponent(q)}`)
+        .then((r) => setMatches(r.patients))
+        .catch(() => setMatches([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [patientQuery, user]);
+
+  useEffect(() => {
     const init = async () => {
       let current = getStoredUser();
-      if (!current || !['RECEPTIONIST', 'ADMIN', 'DOCTOR', 'PATIENT'].includes(current.role)) {
+      if (!current || !['RECEPTIONIST', 'ADMIN'].includes(current.role)) {
         current = await loginDemoUser('recep001', 'demo');
       }
       setUser(current);
@@ -96,11 +140,6 @@ export default function OpdQueuePage() {
     };
     init().catch((e) => setMsg(String(e)));
   }, []);
-
-  const doctorDept = useMemo(() => {
-    const found = doctors.find((d) => d.doctor_id === doctorId);
-    return found?.department || 'Cardiology';
-  }, [doctors, doctorId]);
 
   const waitingTokens = useMemo(() => tokens.filter((t) => t.status === 'WAITING'), [tokens]);
 
@@ -115,69 +154,60 @@ export default function OpdQueuePage() {
     return tokens.filter((t) => t.department === deptFilter);
   }, [tokens, deptFilter]);
 
-  const handleIssueToken = async (e: React.FormEvent) => {
+  const handleIssueToken = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await authFetch('/api/opd/tokens', {
-      method: 'POST',
-      body: JSON.stringify({
-        patient_id: 'pat001',
-        patient_name: patientName,
-        doctor_id: doctorId,
-        department: doctorDept,
-        visit_type: visitType,
-        patient_phone: '+91-9876543210',
-      }),
-    });
-    if (res.ok) {
-      const t = await res.json();
-      setMsg(`Issued ${t.token_number} (${t.visit_type}) · Estimated wait: ${t.predicted_wait_mins} mins · WhatsApp alert sent.`);
-      await loadQueue();
+    if (!patient) {
+      setError('Pick a registered patient first (or register a new one).');
+      return;
     }
+    guard(async () => {
+      const t = await post<TokenItem>('/api/opd/tokens', {
+        patient_id: patient.id,
+        doctor_id: doctorId,
+        visit_type: visitType,
+        scheduled_time: visitType === 'BOOKED' ? slot : undefined,
+      });
+      setMsg(`Issued ${t.token_number} to ${t.patient_name} · estimated wait ${t.predicted_wait_mins} min · WhatsApp alert sent.`);
+      setPatient(null);
+      setPatientQuery('');
+    });
   };
+
+  const handleRegister = () => guard(async () => {
+    if (!newP) return;
+    const p = await post<RegistryPatient>('/api/registry/patients', { ...newP, date_of_birth: newP.date_of_birth || undefined });
+    setPatient(p);
+    setNewP(null);
+    setMsg(`Registered ${p.name} (${p.id}).`);
+  });
 
   const handleSimulateEtl = async () => {
     setBusyEtl(true);
-    try {
-      const res = await authFetch('/api/opd/etl/simulate', {
-        method: 'POST',
-        body: JSON.stringify({ batch_size: 8 }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setMsg(
-          `HMS ETL ingested ${d.ingested_rows} completed visits (total ${d.total_etl_rows}). Promoted ${d.promoted_model} (Val RMSE: ${d.val_rmse_mins}m) & refreshed ETAs.`
-        );
-        await loadQueue();
-      }
-    } finally {
-      setBusyEtl(false);
-    }
+    await guard(async () => {
+      const d = await post<{ ingested_rows: number }>('/api/opd/etl/simulate', { batch_size: 8 });
+      setMsg(`Demo: ingested ${d.ingested_rows} synthetic HMS visits through the connector path; consult averages and ETAs refreshed.`);
+    });
+    setBusyEtl(false);
   };
 
-  const handleTriggerDelay = async (docId: string, delayMins: number) => {
-    const res = await authFetch(`/api/opd/doctors/${docId}/delay`, {
-      method: 'POST',
-      body: JSON.stringify({ delay_mins: delayMins }),
-    });
-    if (res.ok) {
-      const d = await res.json();
-      setMsg(`Reported ${delayMins}m delay for ${docId}. Auto-rebalanced ${d.rebalanced_count} walk-in token(s) & alerted patients.`);
-      await loadQueue();
-    }
-  };
+  const handleTriggerDelay = (docId: string, delayMins: number) => guard(async () => {
+    const d = await post<{ proposal: { tokens: unknown[]; to_doctor_name?: string } | null }>(`/api/opd/doctors/${docId}/delay`, { delay_mins: delayMins });
+    setMsg(d.proposal
+      ? `Delay recorded. Proposal: move ${d.proposal.tokens.length} walk-in(s) to ${d.proposal.to_doctor_name}. Approve above.`
+      : `Delay for ${docId} set to ${delayMins} min. ETAs updated; no move would shorten anyone's wait.`);
+  });
 
-  const handleStatus = async (tokenId: string, status: string) => {
-    const res = await authFetch(`/api/opd/tokens/${tokenId}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      if (status === 'COMPLETED') {
-        setMsg(`Completed token ${tokenId} — visit logged to Continuous ETL & doctor avg consult duration updated.`);
-      }
-      await loadQueue();
-    }
-  };
+  const handleProposal = (id: string, approve: boolean) => guard(async () => {
+    const d = await post<{ moved_count: number }>(`/api/opd/rebalance-proposals/${id}/${approve ? 'approve' : 'reject'}`);
+    setMsg(approve ? `Moved ${d.moved_count} patient(s); they were notified on WhatsApp.` : 'Proposal rejected; queue unchanged.');
+  });
+
+  const handleStatus = (tokenId: string, status: string) => guard(async () => {
+    await post(`/api/opd/tokens/${tokenId}/status`, { status });
+    if (status === 'COMPLETED') setMsg('Visit completed — real wait and consult time recorded for learning.');
+  });
+
+  const docName = (id: string) => doctors.find((d) => d.doctor_id === id)?.doctor_name || id;
 
   return (
     <div className="min-h-screen bg-zinc-50 px-6 py-8">
@@ -192,17 +222,17 @@ export default function OpdQueuePage() {
               PSID-01 · Smart OPD Queue Intelligence Platform
             </h1>
             <p className="text-xs text-zinc-500">
-              Signed in as {user?.name} ({user?.role}) · Mode A (HMS ETL Simulation) + Mode B (Live OPD Queue) · ML Stub Ready
+              Signed in as {user?.name} ({user?.role}) · Today&apos;s queue · Booked patients served by slot, walk-ins by arrival
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button
+            {user?.role === 'ADMIN' && <button
               onClick={handleSimulateEtl}
               disabled={busyEtl}
               className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
             >
-              <Database className="h-3.5 w-3.5" /> {busyEtl ? 'Ingesting...' : 'Simulate HMS ETL Batch + Retrain Stub'}
-            </button>
+              <Database className="h-3.5 w-3.5" /> {busyEtl ? 'Ingesting...' : 'Demo: push synthetic HMS visits'}
+            </button>}
             <button
               onClick={loadQueue}
               className="inline-flex items-center gap-1.5 rounded-lg border bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-100"
@@ -212,6 +242,24 @@ export default function OpdQueuePage() {
           </div>
         </div>
 
+        {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">{error}</div>}
+        {proposals.map((p) => (
+          <div key={p.id} className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2 text-sm text-amber-900">
+                <Shuffle className="mt-0.5 h-4 w-4" />
+                <div>
+                  <b>{p.from_doctor_name || p.from_doctor_id}</b> is {p.delay_mins} min late. Move {p.tokens.length} walk-in(s) to <b>{p.to_doctor_name || p.to_doctor_id}</b>?
+                  <div className="text-xs">{p.tokens.map((t) => `${t.token_number} ${t.patient_name} (now ~${t.current_wait_mins}m)`).join(' · ')}</div>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => handleProposal(p.id, true)} className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700">Approve &amp; notify</button>
+                <button onClick={() => handleProposal(p.id, false)} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-100">Keep queue</button>
+              </div>
+            </div>
+          </div>
+        ))}
         {msg && <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm text-violet-900">{msg}</div>}
 
         {/* KPI Strip */}
@@ -230,8 +278,8 @@ export default function OpdQueuePage() {
             <div className="text-[11px] text-zinc-500">Avg consult: {etlStats?.avg_actual_consult ?? 0}m</div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2 text-xs text-zinc-500"><Cpu className="h-3.5 w-3.5 text-amber-600" /> Active ML Model Stub</div>
-            <div className="mt-1 text-2xl font-semibold text-zinc-900">{modelInfo?.version ?? 'v1.0-stub'}</div>
+            <div className="flex items-center gap-2 text-xs text-zinc-500"><Cpu className="h-3.5 w-3.5 text-amber-600" /> Wait-time model</div>
+            <div className="mt-1 text-2xl font-semibold text-zinc-900">{modelInfo?.version ?? 'v1.0-baseline'}</div>
             <div className="text-[11px] text-zinc-500">Val RMSE: {modelInfo?.val_rmse_mins ?? 3.8} mins</div>
           </div>
         </div>
@@ -240,28 +288,70 @@ export default function OpdQueuePage() {
           {/* Issue Token (Mode B) */}
           <form onSubmit={handleIssueToken} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
             <div className="flex items-center gap-2 font-semibold text-zinc-900">
-              <Users className="h-4 w-4 text-violet-600" /> Check-In Patient (Mode B)
+              <Users className="h-4 w-4 text-violet-600" /> Check-In Patient
             </div>
-            <input
-              value={patientName}
-              onChange={(e) => setPatientName(e.target.value)}
-              placeholder="Patient Name"
-              className="w-full rounded-lg border px-3 py-2 text-sm"
-              required
-            />
+            {patient ? (
+              <div className="flex items-center justify-between rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm">
+                <span><b>{patient.name}</b> · {patient.id} · {patient.phone || 'no phone'}</span>
+                <button type="button" onClick={() => setPatient(null)} className="text-xs text-violet-700 underline">change</button>
+              </div>
+            ) : (
+              <div className="relative">
+                <input
+                  value={patientQuery}
+                  onChange={(e) => setPatientQuery(e.target.value)}
+                  placeholder="Search registered patient (name, ID, phone)"
+                  className="w-full rounded-lg border px-3 py-2 text-sm"
+                />
+                {patientQuery.trim().length >= 2 && matches.length > 0 && (
+                  <ul className="absolute z-10 mt-1 w-full rounded-lg border bg-white shadow">
+                    {matches.map((m) => (
+                      <li key={m.id}>
+                        <button type="button" onClick={() => { setPatient(m); setMatches([]); }} className="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">
+                          {m.name} <span className="text-xs text-zinc-500">· {m.id} · {m.phone}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {!patient && !newP && (
+              <button type="button" onClick={() => setNewP({ first_name: '', last_name: '', phone: '', date_of_birth: '' })} className="inline-flex items-center gap-1 text-xs text-violet-700">
+                <UserPlus className="h-3.5 w-3.5" /> New patient
+              </button>
+            )}
+            {newP && (
+              <div className="space-y-2 rounded-lg border border-dashed p-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <input className="rounded-lg border px-2 py-1.5 text-sm" placeholder="First name" value={newP.first_name} onChange={(e) => setNewP({ ...newP, first_name: e.target.value })} />
+                  <input className="rounded-lg border px-2 py-1.5 text-sm" placeholder="Last name" value={newP.last_name} onChange={(e) => setNewP({ ...newP, last_name: e.target.value })} />
+                  <input className="rounded-lg border px-2 py-1.5 text-sm" placeholder="Phone (WhatsApp)" value={newP.phone} onChange={(e) => setNewP({ ...newP, phone: e.target.value })} />
+                  <input className="rounded-lg border px-2 py-1.5 text-sm" type="date" aria-label="Date of birth" value={newP.date_of_birth} onChange={(e) => setNewP({ ...newP, date_of_birth: e.target.value })} />
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" disabled={!newP.first_name} onClick={handleRegister} className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">Register</button>
+                  <button type="button" onClick={() => setNewP(null)} className="rounded-lg border px-3 py-1.5 text-xs">Cancel</button>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <select value={doctorId} onChange={(e) => setDoctorId(e.target.value)} className="rounded-lg border px-2 py-2 text-sm">
-                {doctors.map((d) => (
+                {doctors.filter((d) => d.available).map((d) => (
                   <option key={d.doctor_id} value={d.doctor_id}>
-                    {d.doctor_id} ({d.department})
+                    {d.doctor_name || d.doctor_id} ({d.department})
                   </option>
                 ))}
               </select>
               <select value={visitType} onChange={(e) => setVisitType(e.target.value)} className="rounded-lg border px-2 py-2 text-sm">
-                <option value="WALK_IN">WALK_IN</option>
-                <option value="BOOKED">BOOKED</option>
+                <option value="WALK_IN">Walk-in</option>
+                <option value="BOOKED">Booked slot</option>
               </select>
             </div>
+            {visitType === 'BOOKED' && (
+              <input type="time" value={slot} onChange={(e) => setSlot(e.target.value)} required aria-label="Appointment time"
+                className="w-full rounded-lg border px-3 py-2 text-sm" />
+            )}
             <button type="submit" className="w-full rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700">
               Issue Token &amp; Send WhatsApp Alert
             </button>
@@ -270,7 +360,7 @@ export default function OpdQueuePage() {
           {/* Doctor Delay & Auto-Rebalance */}
           <div className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2 font-semibold text-zinc-900">
-              <Clock className="h-4 w-4 text-violet-600" /> Doctor Workload &amp; Automatic Rebalancing
+              <Clock className="h-4 w-4 text-violet-600" /> Doctor Workload &amp; Late-Doctor Rebalancing (staff-approved)
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {doctors.map((d) => {
@@ -278,7 +368,7 @@ export default function OpdQueuePage() {
                 return (
                   <div key={d.doctor_id} className="flex items-center justify-between rounded-xl border bg-zinc-50 p-3 text-xs">
                     <div>
-                      <div className="font-semibold text-zinc-900">{d.doctor_id} · {d.department}</div>
+                      <div className="font-semibold text-zinc-900">{d.doctor_name || d.doctor_id} · {d.department}</div>
                       <div className="text-zinc-600">
                         Waiting: <strong>{qLen}</strong> · Avg {d.avg_consult_mins}m · Delay: <strong className={d.delay_mins > 15 ? 'text-rose-600' : ''}>{d.delay_mins}m</strong>
                       </div>
@@ -344,10 +434,10 @@ export default function OpdQueuePage() {
                         </span>
                       </td>
                       <td className="py-2">
-                        {t.doctor_id}
+                        {docName(t.doctor_id)}
                         {t.reassigned_from_doctor_id && (
                           <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">
-                            from {t.reassigned_from_doctor_id}
+                            from {docName(t.reassigned_from_doctor_id)}
                           </span>
                         )}
                       </td>
@@ -367,11 +457,16 @@ export default function OpdQueuePage() {
                           </>
                         )}
                         {t.status === 'CALLED' && (
-                          <button onClick={() => handleStatus(t.id, 'IN_CONSULTATION')} className="rounded bg-sky-600 px-2 py-1 text-white">
-                            Start
-                          </button>
+                          <>
+                            <button onClick={() => handleStatus(t.id, 'IN_CONSULTATION')} className="rounded bg-sky-600 px-2 py-1 text-white">
+                              Start
+                            </button>
+                            <button onClick={() => handleStatus(t.id, 'NO_SHOW')} className="rounded border px-2 py-1 text-zinc-600">
+                              No-Show
+                            </button>
+                          </>
                         )}
-                        {(t.status === 'CALLED' || t.status === 'IN_CONSULTATION') && (
+                        {t.status === 'IN_CONSULTATION' && (
                           <button onClick={() => handleStatus(t.id, 'COMPLETED')} className="rounded bg-emerald-600 px-2 py-1 text-white">
                             Complete
                           </button>

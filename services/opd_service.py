@@ -1,19 +1,34 @@
 """
 PSID-01: Smart OPD Queue Intelligence Service.
-Connects Data Level (SQLite tokens, ETL records, model versions, notifications),
-Backend Level (ML wait-time stub, HMS ETL simulation, late-doctor rebalancing),
-and UI Level (live queue, workload, and SMS/WhatsApp alert feed).
+
+- Daily, per-hospital queues (tokens reset every local day; numbers per department per day)
+- Booked appointments are served by slot time; walk-ins by arrival
+- Wait prediction counts the patient currently with the doctor (remaining time) + doctor delay
+- Strict status transitions; IN_CONSULTATION opens the visit (Encounter), COMPLETED closes it
+- Completed visits record the REAL wait (start - check-in) and consult duration for learning
+- Late-doctor rebalancing creates a proposal that front-desk staff approve before patients move
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+import json
 import random
 import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
 
-from config import OPD_REBALANCE_DELAY_MINS, get_db
+from config import LOCAL_TZ, OPD_REBALANCE_DELAY_MINS, get_db, local_now, local_today
 import events
 import registry
+from services import encounter_service, patient_registry
 from services.notification_gateway import send_patient_alert
+
+BOOKED_GRACE_MINS = 15
+VALID_TRANSITIONS = {
+    "WAITING": {"CALLED", "IN_CONSULTATION", "NO_SHOW"},
+    "CALLED": {"IN_CONSULTATION", "WAITING", "NO_SHOW"},
+    "IN_CONSULTATION": {"COMPLETED"},
+    "COMPLETED": set(),
+    "NO_SHOW": set(),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -41,120 +56,117 @@ def predict_wait_minutes(
     return max(2, int(round(estimated)))
 
 
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse(ts: Optional[str]) -> Optional[datetime]:
+    if not ts:
+        return None
+    dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _normalize_scheduled(scheduled_time: Optional[str]) -> Optional[str]:
+    """Accept 'HH:MM' (today, hospital local time) or ISO; store as UTC ISO."""
+    if not scheduled_time:
+        return None
+    s = scheduled_time.strip()
+    if len(s) <= 5 and ":" in s:
+        hh, mm = s.split(":")
+        local = local_now().replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+        return local.astimezone(timezone.utc).isoformat()
+    dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    if not dt.tzinfo:
+        dt = dt.replace(tzinfo=LOCAL_TZ)
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def _queue_key(tok) -> datetime:
+    """Booked patients who arrive within the grace window are served by slot; everyone else by arrival."""
+    check_in = _parse(tok["check_in_time"])
+    sched = _parse(tok["scheduled_time"]) if tok["visit_type"] == "BOOKED" else None
+    if sched and check_in and check_in <= sched + timedelta(minutes=BOOKED_GRACE_MINS):
+        return sched
+    return check_in
+
+
+# ---------------------------------------------------------------------------
+# Reference data (doctors on OPD duty)
+# ---------------------------------------------------------------------------
+DEMO_DOCTORS = [
+    ("doc001", "Dr. Sarah Jenkins", "Cardiology", 10.0),
+    ("doc005", "Dr. Arjun Rao", "Cardiology", 9.0),
+    ("doc003", "Dr. Elena Rostova", "General Medicine", 8.0),
+    ("doc004", "Dr. James Wilson", "General Medicine", 9.0),
+    ("doc006", "Dr. Kavya Iyer", "Orthopedics", 12.0),
+]
+
+
 def ensure_opd_doctors_seeded() -> None:
-    """Seed doctors, initial model stub version, simulated ETL history, and live OPD queue if empty."""
+    """Seed hosp_a OPD doctors (ids match login accounts) and the baseline model registry row."""
     conn = get_db()
     try:
-        doc_count = conn.execute("SELECT COUNT(*) FROM doctor_opd_state").fetchone()[0]
-        if doc_count == 0:
-            seeds = [
-                ("doc001", "Cardiology", 10.0, 0, 1),
-                ("doc005", "Cardiology", 9.0, 0, 1),
-                ("doc002", "Orthopedics", 12.0, 0, 1),
-                ("doc003", "General Medicine", 8.0, 0, 1),
-                ("doc004", "General Medicine", 9.0, 0, 1),
-            ]
-            conn.executemany(
-                "INSERT OR IGNORE INTO doctor_opd_state (doctor_id, department, avg_consult_mins, delay_mins, available) VALUES (?, ?, ?, ?, ?)",
-                seeds,
+        for doc_id, name, dept, avg in DEMO_DOCTORS:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO doctor_opd_state (doctor_id, department, avg_consult_mins, delay_mins, available, tenant_id, doctor_name)
+                VALUES (?, ?, ?, 0, 1, 'hosp_a', ?)
+                """,
+                (doc_id, dept, avg, name),
             )
-
-        model_count = conn.execute("SELECT COUNT(*) FROM opd_model_versions").fetchone()[0]
-        if model_count == 0:
+            conn.execute(
+                "UPDATE doctor_opd_state SET doctor_name = COALESCE(doctor_name, ?), tenant_id = COALESCE(tenant_id, 'hosp_a') WHERE doctor_id = ?",
+                (name, doc_id),
+            )
+        if conn.execute("SELECT COUNT(*) FROM opd_model_versions").fetchone()[0] == 0:
             conn.execute(
                 """
                 INSERT INTO opd_model_versions (version, model_type, training_rows, val_rmse_mins, status, notes)
-                VALUES ('v1.0-stub', 'Deterministic+BaselineStub', 250, 3.8, 'ACTIVE', 'Initial baseline stub ready for real ML swap')
+                VALUES ('v1.0-baseline', 'Deterministic baseline', 0, 3.8, 'ACTIVE', 'Baseline formula; replace with trained model')
                 """
             )
-
-        etl_count = conn.execute("SELECT COUNT(*) FROM opd_etl_records").fetchone()[0]
-        if etl_count == 0:
-            now = datetime.now(timezone.utc)
-            etl_rows = []
-            for idx, (doc_id, dept, avg_c) in enumerate(
-                [
-                    ("doc001", "Cardiology", 10.5),
-                    ("doc001", "Cardiology", 9.5),
-                    ("doc005", "Cardiology", 8.8),
-                    ("doc002", "Orthopedics", 12.2),
-                    ("doc003", "General Medicine", 8.1),
-                ]
-            ):
-                arr = now - timedelta(minutes=60 + idx * 15)
-                start = arr + timedelta(minutes=12 + idx * 2)
-                end = start + timedelta(minutes=avg_c)
-                etl_rows.append(
-                    (
-                        f"ETL-SEED-{idx+1}",
-                        "hosp_a",
-                        "HMS_SIMULATION",
-                        doc_id,
-                        dept,
-                        "CONSULTATION",
-                        "BOOKED" if idx % 2 == 0 else "WALK_IN",
-                        arr.isoformat(),
-                        start.isoformat(),
-                        end.isoformat(),
-                        round(12 + idx * 2, 1),
-                        avg_c,
-                    )
-                )
-            conn.executemany(
-                """
-                INSERT INTO opd_etl_records
-                (id, tenant_id, source_mode, doctor_id, department, service_type, visit_type,
-                 arrival_time, service_start, service_end, actual_wait_mins, actual_consult_mins)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                etl_rows,
-            )
-
-        tok_count = conn.execute("SELECT COUNT(*) FROM opd_tokens").fetchone()[0]
-        if tok_count == 0:
-            now = datetime.now(timezone.utc)
-            seed_tokens = [
-                ("TOK-SEED-1", "CARD-101", "pat001", "Robert Johnson", "+91-9876500001", "doc001", "Cardiology", "BOOKED", "IN_CONSULTATION", (now - timedelta(minutes=20)).isoformat()),
-                ("TOK-SEED-2", "CARD-102", "pat002", "Mary Smith", "+91-9876500002", "doc001", "Cardiology", "WALK_IN", "WAITING", (now - timedelta(minutes=12)).isoformat()),
-                ("TOK-SEED-3", "CARD-103", "pat003", "David Miller", "+91-9876500003", "doc001", "Cardiology", "WALK_IN", "WAITING", (now - timedelta(minutes=6)).isoformat()),
-                ("TOK-SEED-4", "CARD-104", "pat001", "Aarav Sharma", "+91-9876500004", "doc005", "Cardiology", "BOOKED", "WAITING", (now - timedelta(minutes=5)).isoformat()),
-                ("TOK-SEED-5", "ORTH-101", "pat002", "Priya Nair", "+91-9876500005", "doc002", "Orthopedics", "WALK_IN", "WAITING", (now - timedelta(minutes=4)).isoformat()),
-            ]
-            for tid, tnum, pid, pname, phone, doc_id, dept, vtype, st, checkin in seed_tokens:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO opd_tokens
-                    (id, token_number, patient_id, patient_name, patient_phone, doctor_id, department,
-                     visit_type, status, predicted_wait_mins, check_in_time)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-                    """,
-                    (tid, tnum, pid, pname, phone, doc_id, dept, vtype, st, checkin),
-                )
-            for doc_id in ("doc001", "doc005", "doc002", "doc003", "doc004"):
-                _recompute_doctor_wait_times(conn, doc_id)
-
         conn.commit()
     finally:
         conn.close()
 
 
-def _recompute_doctor_wait_times(conn, doctor_id: str) -> None:
+def _doctor(conn, doctor_id: str, tenant_id: str):
+    return conn.execute(
+        "SELECT * FROM doctor_opd_state WHERE doctor_id = ? AND COALESCE(tenant_id, 'hosp_a') = ?",
+        (doctor_id, tenant_id),
+    ).fetchone()
+
+
+def _recompute_doctor_wait_times(conn, doctor_id: str, queue_date: Optional[str] = None) -> None:
     doc = conn.execute("SELECT * FROM doctor_opd_state WHERE doctor_id = ?", (doctor_id,)).fetchone()
     if not doc:
         return
-    waiting = conn.execute(
-        "SELECT id, visit_type FROM opd_tokens WHERE doctor_id = ? AND status = 'WAITING' ORDER BY check_in_time ASC",
-        (doctor_id,),
-    ).fetchall()
+    day = queue_date or local_today()
+    avg = float(doc["avg_consult_mins"] or 10.0)
+    current = conn.execute(
+        "SELECT started_at FROM opd_tokens WHERE doctor_id = ? AND queue_date = ? AND status = 'IN_CONSULTATION'",
+        (doctor_id, day),
+    ).fetchone()
+    remaining_current = 0.0
+    if current and current["started_at"]:
+        elapsed = (_utcnow() - _parse(current["started_at"])).total_seconds() / 60.0
+        remaining_current = max(0.0, avg - elapsed)
 
-    booked_ahead = 0
-    walkin_ahead = 0
+    rows = conn.execute(
+        "SELECT * FROM opd_tokens WHERE doctor_id = ? AND queue_date = ? AND status IN ('CALLED', 'WAITING')",
+        (doctor_id, day),
+    ).fetchall()
+    called = [r for r in rows if r["status"] == "CALLED"]
+    waiting = sorted((r for r in rows if r["status"] == "WAITING"), key=_queue_key)
+    booked_ahead = sum(1 for r in called if r["visit_type"] == "BOOKED")
+    walkin_ahead = len(called) - booked_ahead
     for row in waiting:
         pred = predict_wait_minutes(
             booked_ahead=booked_ahead,
             walkin_ahead=walkin_ahead,
-            avg_consult_mins=doc["avg_consult_mins"],
-            doctor_delay_mins=doc["delay_mins"],
+            avg_consult_mins=avg,
+            doctor_delay_mins=int(round(float(doc["delay_mins"] or 0) + remaining_current)),
         )
         conn.execute("UPDATE opd_tokens SET predicted_wait_mins = ? WHERE id = ?", (pred, row["id"]))
         if row["visit_type"] == "BOOKED":
@@ -163,48 +175,70 @@ def _recompute_doctor_wait_times(conn, doctor_id: str) -> None:
             walkin_ahead += 1
 
 
+# ---------------------------------------------------------------------------
+# Tokens
+# ---------------------------------------------------------------------------
 def issue_token(
+    tenant_id: str,
     patient_id: str,
-    patient_name: str,
     doctor_id: str,
-    department: str,
     visit_type: str = "WALK_IN",
-    patient_phone: Optional[str] = None,
     scheduled_time: Optional[str] = None,
+    issued_by: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Issue today's token for a REGISTERED patient with a doctor on duty at this hospital."""
     ensure_opd_doctors_seeded()
+    patient = patient_registry.require_patient(patient_id, tenant_id)
     vtype = visit_type.upper()
     if vtype not in {"BOOKED", "WALK_IN"}:
-        vtype = "WALK_IN"
+        raise ValueError("visit_type must be BOOKED or WALK_IN")
+    sched = _normalize_scheduled(scheduled_time) if vtype == "BOOKED" else None
+    if vtype == "BOOKED" and not sched:
+        raise ValueError("BOOKED tokens need scheduled_time (HH:MM or ISO)")
 
+    day = local_today()
     conn = get_db()
     try:
-        doc = conn.execute("SELECT * FROM doctor_opd_state WHERE doctor_id = ?", (doctor_id,)).fetchone()
+        conn.isolation_level = None
+        conn.execute("BEGIN IMMEDIATE")
+        doc = _doctor(conn, doctor_id, tenant_id)
         if not doc:
-            conn.execute(
-                "INSERT INTO doctor_opd_state (doctor_id, department, avg_consult_mins, delay_mins, available) VALUES (?, ?, 10.0, 0, 1)",
-                (doctor_id, department),
-            )
-
-        total_existing = conn.execute("SELECT COUNT(*) FROM opd_tokens WHERE department = ?", (department,)).fetchone()[0]
+            conn.execute("ROLLBACK")
+            raise LookupError(f"Doctor {doctor_id} is not on OPD duty at this hospital")
+        if not doc["available"]:
+            conn.execute("ROLLBACK")
+            raise ValueError(f"{doc['doctor_name'] or doctor_id} is not available today")
+        dup = conn.execute(
+            """
+            SELECT token_number FROM opd_tokens WHERE patient_id = ? AND doctor_id = ? AND queue_date = ?
+            AND status IN ('WAITING', 'CALLED', 'IN_CONSULTATION')
+            """,
+            (patient_id, doctor_id, day),
+        ).fetchone()
+        if dup:
+            conn.execute("ROLLBACK")
+            raise ValueError(f"Patient already holds active token {dup['token_number']} for this doctor today")
+        department = doc["department"]
+        n = conn.execute(
+            "SELECT COUNT(*) FROM opd_tokens WHERE tenant_id = ? AND department = ? AND queue_date = ?",
+            (tenant_id, department, day),
+        ).fetchone()[0]
         prefix = "".join(c for c in department.upper() if c.isalpha())[:4] or "OPD"
-        token_number = f"{prefix}-{total_existing + 101}"
+        token_number = f"{prefix}-{n + 101}"
         token_id = f"TOK-{uuid.uuid4().hex[:8].upper()}"
-        now_iso = datetime.now(timezone.utc).isoformat()
-
         conn.execute(
             """
             INSERT INTO opd_tokens
-            (id, token_number, patient_id, patient_name, patient_phone, doctor_id, department,
-             visit_type, scheduled_time, status, predicted_wait_mins, check_in_time)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING', 0, ?)
+            (id, token_number, patient_id, patient_name, patient_phone, doctor_id, department, visit_type,
+             scheduled_time, status, predicted_wait_mins, check_in_time, tenant_id, queue_date, issued_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING', 0, ?, ?, ?, ?)
             """,
-            (token_id, token_number, patient_id, patient_name, patient_phone, doctor_id, department, vtype, scheduled_time, now_iso),
+            (token_id, token_number, patient_id, patient["name"], patient["phone"], doctor_id, department, vtype,
+             sched, _utcnow().isoformat(), tenant_id, day, issued_by),
         )
-        _recompute_doctor_wait_times(conn, doctor_id)
-        conn.commit()
-
-        row = conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (token_id,)).fetchone()
+        _recompute_doctor_wait_times(conn, doctor_id, day)
+        conn.execute("COMMIT")
+        row = dict(conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (token_id,)).fetchone())
     finally:
         conn.close()
 
@@ -215,57 +249,81 @@ def issue_token(
     )
     send_patient_alert(
         patient_id=patient_id,
-        phone=patient_phone,
+        phone=patient["phone"],
         title=f"OPD Token {token_number} Issued",
-        message=f"You are in queue for {doctor_id} ({department}). Estimated wait: ~{row['predicted_wait_mins']} mins.",
-        action_required="Please arrive 10 minutes before your turn.",
+        message=f"You are in queue for {doc['doctor_name'] or doctor_id} ({department}). Estimated wait: ~{row['predicted_wait_mins']} mins.",
+        action_required="Track your live position in FHIRFlow.",
     )
+    registry.log_audit_event(
+        agent_id=issued_by or patient_id, role="RECEPTIONIST" if issued_by and issued_by != patient_id else "PATIENT",
+        action="OPD_TOKEN_ISSUED", target_resource=f"Appointment/{token_id}", status="SUCCESS",
+        reasoning=f"{token_number} with {doctor_id} ({vtype})", patient_id=patient_id, tenant_id=tenant_id,
+    )
+    return row
 
-    return dict(row)
+
+def _get_token(conn, token_id: str):
+    return conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (token_id,)).fetchone()
 
 
-def update_token_status(token_id: str, new_status: str) -> Dict[str, Any]:
+def assert_token_access(token: Dict[str, Any], user: Dict[str, Any]) -> None:
+    role = str(user.get("role", "")).upper()
+    if (user.get("tenant_id") or "hosp_a") != (token.get("tenant_id") or "hosp_a"):
+        raise PermissionError("Token belongs to another hospital")
+    if role == "DOCTOR" and token["doctor_id"] != user.get("sub"):
+        raise PermissionError("Doctors can only update their own queue")
+    if role not in {"DOCTOR", "RECEPTIONIST", "ADMIN"}:
+        raise PermissionError("Not allowed to update tokens")
+
+
+def get_token(token_id: str) -> Optional[Dict[str, Any]]:
+    conn = get_db()
+    try:
+        row = _get_token(conn, token_id)
+    finally:
+        conn.close()
+    return dict(row) if row else None
+
+
+def update_token_status(token_id: str, new_status: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     status_norm = new_status.upper()
-    if status_norm not in {"WAITING", "CALLED", "IN_CONSULTATION", "COMPLETED", "NO_SHOW"}:
+    if status_norm not in VALID_TRANSITIONS:
         raise ValueError(f"Invalid status: {new_status}")
-
-    now = datetime.now(timezone.utc)
+    now = _utcnow()
     now_iso = now.isoformat()
     conn = get_db()
     try:
-        row = conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (token_id,)).fetchone()
+        row = _get_token(conn, token_id)
         if not row:
-            raise ValueError(f"Token {token_id} not found")
-
+            raise LookupError(f"Token {token_id} not found")
+        if user:
+            assert_token_access(dict(row), user)
+        current = row["status"]
+        if status_norm not in VALID_TRANSITIONS.get(current, set()):
+            raise ValueError(f"Cannot move token from {current} to {status_norm}")
         if status_norm == "IN_CONSULTATION":
+            busy = conn.execute(
+                "SELECT token_number FROM opd_tokens WHERE doctor_id = ? AND queue_date = ? AND status = 'IN_CONSULTATION'",
+                (row["doctor_id"], row["queue_date"]),
+            ).fetchone()
+            if busy:
+                raise ValueError(f"Doctor is still with {busy['token_number']}; complete it first")
             conn.execute("UPDATE opd_tokens SET status = ?, started_at = ? WHERE id = ?", (status_norm, now_iso, token_id))
         elif status_norm == "COMPLETED":
-            started_iso = row["started_at"] or (now - timedelta(minutes=9)).isoformat()
-            conn.execute(
-                "UPDATE opd_tokens SET status = ?, started_at = COALESCE(started_at, ?), completed_at = ? WHERE id = ?",
-                (status_norm, started_iso, now_iso, token_id),
-            )
-            # Feed completed visit into continuous ETL table & update rolling avg_consult_mins
-            actual_consult = max(4.0, round((now - datetime.fromisoformat(started_iso.replace("Z", "+00:00"))).total_seconds() / 60.0, 1))
-            actual_wait = max(1.0, float(row["predicted_wait_mins"] or 8.0))
+            started = _parse(row["started_at"])
+            checked_in = _parse(row["check_in_time"])
+            actual_wait = round(max(0.0, (started - checked_in).total_seconds() / 60.0), 1)
+            actual_consult = round(max(0.5, (now - started).total_seconds() / 60.0), 1)
+            conn.execute("UPDATE opd_tokens SET status = ?, completed_at = ? WHERE id = ?", (status_norm, now_iso, token_id))
             conn.execute(
                 """
                 INSERT INTO opd_etl_records
                 (id, tenant_id, source_mode, doctor_id, department, service_type, visit_type,
                  arrival_time, service_start, service_end, actual_wait_mins, actual_consult_mins)
-                VALUES (?, 'hosp_a', 'LIVE_OPD', ?, ?, 'CONSULTATION', ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, 'LIVE_OPD', ?, ?, 'CONSULTATION', ?, ?, ?, ?, ?, ?)
                 """,
-                (
-                    f"ETL-{uuid.uuid4().hex[:8].upper()}",
-                    row["doctor_id"],
-                    row["department"],
-                    row["visit_type"],
-                    row["check_in_time"],
-                    started_iso,
-                    now_iso,
-                    actual_wait,
-                    actual_consult,
-                ),
+                (f"ETL-{uuid.uuid4().hex[:8].upper()}", row["tenant_id"] or "hosp_a", row["doctor_id"], row["department"],
+                 row["visit_type"], row["check_in_time"], row["started_at"], now_iso, actual_wait, actual_consult),
             )
             doc_row = conn.execute("SELECT avg_consult_mins FROM doctor_opd_state WHERE doctor_id = ?", (row["doctor_id"],)).fetchone()
             if doc_row:
@@ -273,13 +331,17 @@ def update_token_status(token_id: str, new_status: str) -> Dict[str, Any]:
                 conn.execute("UPDATE doctor_opd_state SET avg_consult_mins = ? WHERE doctor_id = ?", (new_avg, row["doctor_id"]))
         else:
             conn.execute("UPDATE opd_tokens SET status = ? WHERE id = ?", (status_norm, token_id))
-
-        _recompute_doctor_wait_times(conn, row["doctor_id"])
+        _recompute_doctor_wait_times(conn, row["doctor_id"], row["queue_date"])
         conn.commit()
-        updated = conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (token_id,)).fetchone()
     finally:
         conn.close()
 
+    if status_norm == "IN_CONSULTATION":
+        encounter_service.open_encounter(row["tenant_id"] or "hosp_a", row["patient_id"], row["doctor_id"], token_id)
+    elif status_norm == "COMPLETED":
+        encounter_service.close_for_token(token_id)
+
+    updated = get_token(token_id)
     events.publish(
         "OPD_TOKEN_STATUS_UPDATED",
         {"token_id": token_id, "token_number": updated["token_number"], "status": status_norm, "doctor_id": updated["doctor_id"]},
@@ -292,251 +354,418 @@ def update_token_status(token_id: str, new_status: str) -> Dict[str, Any]:
             title=f"Token {updated['token_number']} Called",
             message=f"Please proceed to {updated['doctor_id']} ({updated['department']}) consultation room now.",
         )
-    return dict(updated)
+    return updated
 
 
-def simulate_hms_etl_batch(batch_size: int = 8) -> Dict[str, Any]:
+# ---------------------------------------------------------------------------
+# Late doctor -> rebalance proposal -> staff approval
+# ---------------------------------------------------------------------------
+def report_doctor_delay(tenant_id: str, doctor_id: str, delay_mins: int, actor_id: str) -> Dict[str, Any]:
     """
-    Mode A HMS Plugin Simulation + ML Stub Retraining Trigger.
-    Simulates continuous ingestion of completed HMS OPD visits, updates doctor
-    consultation durations, logs a validated stub model version, and refreshes live queue ETAs.
+    Record a doctor's delay. Above the threshold, propose moving WALK_IN patients (back of the
+    queue first, they gain the most) to the least-loaded on-time doctor in the same department,
+    only while it actually shortens their wait. Nothing moves until staff approve.
     """
+    if delay_mins < 0 or delay_mins > 480:
+        raise ValueError("delay_mins must be between 0 and 480")
     ensure_opd_doctors_seeded()
-    rng = random.Random()
-    now = datetime.now(timezone.utc)
-
+    day = local_today()
+    proposal = None
     conn = get_db()
     try:
-        docs = conn.execute("SELECT doctor_id, department, avg_consult_mins FROM doctor_opd_state").fetchall()
-        inserted = 0
-        for i in range(max(1, batch_size)):
-            doc = rng.choice(docs)
-            wait_m = round(rng.uniform(6.0, 28.0), 1)
-            consult_m = round(max(5.0, float(doc["avg_consult_mins"]) + rng.uniform(-2.0, 2.5)), 1)
-            arr = now - timedelta(minutes=90 + i * 10)
-            start = arr + timedelta(minutes=wait_m)
-            end = start + timedelta(minutes=consult_m)
-            vtype = "BOOKED" if i % 2 == 0 else "WALK_IN"
-            conn.execute(
-                """
-                INSERT INTO opd_etl_records
-                (id, tenant_id, source_mode, doctor_id, department, service_type, visit_type,
-                 arrival_time, service_start, service_end, actual_wait_mins, actual_consult_mins)
-                VALUES (?, 'hosp_a', 'HMS_SIMULATION', ?, ?, 'CONSULTATION', ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    f"ETL-{uuid.uuid4().hex[:8].upper()}",
-                    doc["doctor_id"],
-                    doc["department"],
-                    vtype,
-                    arr.isoformat(),
-                    start.isoformat(),
-                    end.isoformat(),
-                    wait_m,
-                    consult_m,
-                ),
-            )
-            inserted += 1
-
-        # Update doctor average consult durations from ETL history
-        for doc in docs:
-            avg_row = conn.execute(
-                "SELECT AVG(actual_consult_mins) AS avg_c FROM opd_etl_records WHERE doctor_id = ?",
-                (doc["doctor_id"],),
-            ).fetchone()
-            if avg_row and avg_row["avg_c"]:
-                conn.execute(
-                    "UPDATE doctor_opd_state SET avg_consult_mins = ?, updated_at = CURRENT_TIMESTAMP WHERE doctor_id = ?",
-                    (round(float(avg_row["avg_c"]), 1), doc["doctor_id"]),
-                )
-            _recompute_doctor_wait_times(conn, doc["doctor_id"])
-
-        total_etl = conn.execute("SELECT COUNT(*) FROM opd_etl_records").fetchone()[0]
-        ver_num = conn.execute("SELECT COUNT(*) FROM opd_model_versions").fetchone()[0] + 1
-        new_version = f"v1.{ver_num}-stub"
-        # Simulated validation RMSE improves slightly as more hospital data accumulates
-        new_rmse = round(max(2.1, 3.8 - min(1.4, total_etl * 0.02)), 2)
-
-        conn.execute("UPDATE opd_model_versions SET status = 'ARCHIVED' WHERE status = 'ACTIVE'")
-        conn.execute(
-            """
-            INSERT INTO opd_model_versions (version, model_type, training_rows, val_rmse_mins, status, notes)
-            VALUES (?, 'Deterministic+BaselineStub', ?, ?, 'ACTIVE', ?)
-            """,
-            (
-                new_version,
-                total_etl,
-                new_rmse,
-                f"Promoted after ingesting {inserted} simulated HMS visits (total {total_etl}).",
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    events.publish(
-        "OPD_ETL_RETRAINED",
-        {"ingested": inserted, "total_etl_rows": total_etl, "model_version": new_version, "val_rmse_mins": new_rmse},
-        source_agent="OPDETLPipeline",
-    )
-    registry.log_audit_event(
-        agent_id="OPDETLPipeline",
-        role="ADMIN",
-        action="OPD_ETL_SIMULATE_RETRAIN",
-        target_resource=f"Model/{new_version}",
-        status="SUCCESS",
-        reasoning=f"Ingested {inserted} HMS visits; promoted {new_version} (val RMSE {new_rmse}m).",
-    )
-
-    return {
-        "ingested_rows": inserted,
-        "total_etl_rows": total_etl,
-        "promoted_model": new_version,
-        "val_rmse_mins": new_rmse,
-    }
-
-
-def report_doctor_delay_and_rebalance(doctor_id: str, delay_mins: int) -> Dict[str, Any]:
-    """
-    Update doctor delay and automatically rebalance eligible WAITING WALK_IN tokens
-    to the least-loaded available doctor in the same department when delay > threshold.
-    """
-    ensure_opd_doctors_seeded()
-    reassigned: List[Dict[str, Any]] = []
-
-    conn = get_db()
-    try:
-        doc = conn.execute("SELECT * FROM doctor_opd_state WHERE doctor_id = ?", (doctor_id,)).fetchone()
+        doc = _doctor(conn, doctor_id, tenant_id)
         if not doc:
-            raise ValueError(f"Doctor {doctor_id} not found in OPD state")
-
+            raise LookupError(f"Doctor {doctor_id} not found in OPD state")
         conn.execute(
             "UPDATE doctor_opd_state SET delay_mins = ?, updated_at = CURRENT_TIMESTAMP WHERE doctor_id = ?",
             (delay_mins, doctor_id),
         )
+        conn.execute(
+            "UPDATE opd_rebalance_proposals SET status = 'SUPERSEDED' WHERE from_doctor_id = ? AND status = 'PENDING'",
+            (doctor_id,),
+        )
+        _recompute_doctor_wait_times(conn, doctor_id, day)
 
         if delay_mins > OPD_REBALANCE_DELAY_MINS:
             peers = conn.execute(
                 """
-                SELECT d.doctor_id, d.delay_mins,
-                       (SELECT COUNT(*) FROM opd_tokens t WHERE t.doctor_id = d.doctor_id AND t.status = 'WAITING') AS queue_len
+                SELECT d.*, (SELECT COUNT(*) FROM opd_tokens t WHERE t.doctor_id = d.doctor_id AND t.queue_date = ?
+                             AND t.status IN ('WAITING', 'CALLED')) AS queue_len
                 FROM doctor_opd_state d
                 WHERE d.department = ? AND d.doctor_id != ? AND d.available = 1 AND d.delay_mins <= ?
-                ORDER BY queue_len ASC
+                  AND COALESCE(d.tenant_id, 'hosp_a') = ?
                 """,
-                (doc["department"], doctor_id, OPD_REBALANCE_DELAY_MINS),
+                (day, doc["department"], doctor_id, OPD_REBALANCE_DELAY_MINS, tenant_id),
             ).fetchall()
-
             if peers:
-                target_doc = peers[0]["doctor_id"]
-                candidates = conn.execute(
-                    """
-                    SELECT * FROM opd_tokens
-                    WHERE doctor_id = ? AND status = 'WAITING' AND visit_type = 'WALK_IN'
-                    ORDER BY check_in_time DESC
-                    LIMIT 2
-                    """,
-                    (doctor_id,),
-                ).fetchall()
-
-                for tok in candidates:
+                avg = float(doc["avg_consult_mins"] or 10.0)
+                target = min(peers, key=lambda p: p["queue_len"] * float(p["avg_consult_mins"] or 10.0) + float(p["delay_mins"] or 0))
+                t_avg = float(target["avg_consult_mins"] or 10.0)
+                waiting = sorted(
                     conn.execute(
-                        "UPDATE opd_tokens SET doctor_id = ?, reassigned_from_doctor_id = ? WHERE id = ?",
-                        (target_doc, doctor_id, tok["id"]),
+                        "SELECT * FROM opd_tokens WHERE doctor_id = ? AND queue_date = ? AND status = 'WAITING'",
+                        (doctor_id, day),
+                    ).fetchall(),
+                    key=_queue_key,
+                )
+                late_load = delay_mins + len(waiting) * avg
+                target_load = float(target["delay_mins"] or 0) + target["queue_len"] * t_avg
+                moves = []
+                for tok in reversed(waiting):
+                    if tok["visit_type"] != "WALK_IN":
+                        continue
+                    if target_load + t_avg >= late_load - avg:
+                        break  # moving more would not shorten anyone's wait
+                    moves.append(tok)
+                    late_load -= avg
+                    target_load += t_avg
+                if moves:
+                    pid = f"RBL-{uuid.uuid4().hex[:8].upper()}"
+                    conn.execute(
+                        """
+                        INSERT INTO opd_rebalance_proposals (id, tenant_id, from_doctor_id, to_doctor_id, delay_mins, token_ids_json, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
+                        """,
+                        (pid, tenant_id, doctor_id, target["doctor_id"], delay_mins, json.dumps([m["id"] for m in moves]), _utcnow().isoformat()),
                     )
-                    reassigned.append(
-                        {
-                            "token_id": tok["id"],
-                            "token_number": tok["token_number"],
-                            "patient_id": tok["patient_id"],
-                            "patient_phone": tok["patient_phone"],
-                            "from_doctor": doctor_id,
-                            "to_doctor": target_doc,
-                        }
-                    )
-                _recompute_doctor_wait_times(conn, target_doc)
-
-        _recompute_doctor_wait_times(conn, doctor_id)
+                    proposal = {
+                        "id": pid,
+                        "from_doctor": doctor_id,
+                        "to_doctor": target["doctor_id"],
+                        "to_doctor_name": target["doctor_name"],
+                        "delay_mins": delay_mins,
+                        "status": "PENDING",
+                        "tokens": [{"token_id": m["id"], "token_number": m["token_number"], "patient_name": m["patient_name"],
+                                    "current_wait_mins": m["predicted_wait_mins"]} for m in moves],
+                    }
         conn.commit()
     finally:
         conn.close()
 
-    for item in reassigned:
-        events.publish("OPD_TOKEN_REBALANCED", item, source_agent="OPDRebalancer")
-        send_patient_alert(
-            patient_id=item["patient_id"],
-            phone=item["patient_phone"],
-            title=f"Token {item['token_number']} Reassigned (Faster Consultation)",
-            message=f"{item['from_doctor']} is delayed by {delay_mins} mins. Your token was moved to {item['to_doctor']} to reduce your wait.",
-        )
-
     registry.log_audit_event(
-        agent_id="OPDRebalancer",
-        role="ADMIN",
-        action="OPD_DELAY_REBALANCE",
-        target_resource=f"Doctor/{doctor_id}",
-        status="SUCCESS",
-        reasoning=f"Delay={delay_mins}m; reassigned {len(reassigned)} tokens.",
+        agent_id=actor_id, role="STAFF", action="OPD_DOCTOR_DELAY", target_resource=f"Doctor/{doctor_id}",
+        status="SUCCESS", reasoning=f"Delay={delay_mins}m; proposal={proposal['id'] if proposal else 'none'}",
+        tenant_id=tenant_id,
     )
-
-    return {
-        "doctor_id": doctor_id,
-        "delay_mins": delay_mins,
-        "rebalanced_count": len(reassigned),
-        "reassigned_tokens": reassigned,
-    }
+    return {"doctor_id": doctor_id, "delay_mins": delay_mins, "proposal": proposal}
 
 
-def get_opd_notifications(limit: int = 12) -> List[Dict[str, Any]]:
+def list_proposals(tenant_id: str, status: str = "PENDING") -> List[Dict[str, Any]]:
     conn = get_db()
     try:
         rows = conn.execute(
-            """
-            SELECT id, patient_id, title, message, type, created_at
-            FROM patient_notifications
-            WHERE type LIKE 'OPD_%'
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
-            (limit,),
+            "SELECT * FROM opd_rebalance_proposals WHERE tenant_id = ? AND status = ? ORDER BY created_at DESC",
+            (tenant_id, status),
         ).fetchall()
+        out = []
+        for r in rows:
+            ids = json.loads(r["token_ids_json"])
+            toks = [dict(t) for t in (conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (i,)).fetchone() for i in ids) if t]
+            names = {d["doctor_id"]: d["doctor_name"] for d in conn.execute("SELECT doctor_id, doctor_name FROM doctor_opd_state").fetchall()}
+            out.append({
+                **dict(r),
+                "from_doctor_name": names.get(r["from_doctor_id"]),
+                "to_doctor_name": names.get(r["to_doctor_id"]),
+                "tokens": [{"token_id": t["id"], "token_number": t["token_number"], "patient_name": t["patient_name"],
+                            "current_wait_mins": t["predicted_wait_mins"], "status": t["status"]} for t in toks],
+            })
+    finally:
+        conn.close()
+    return out
+
+
+def decide_proposal(tenant_id: str, proposal_id: str, approve: bool, actor_id: str) -> Dict[str, Any]:
+    moved: List[Dict[str, Any]] = []
+    conn = get_db()
+    try:
+        prop = conn.execute(
+            "SELECT * FROM opd_rebalance_proposals WHERE id = ? AND tenant_id = ?", (proposal_id, tenant_id)
+        ).fetchone()
+        if not prop:
+            raise LookupError("Proposal not found")
+        if prop["status"] != "PENDING":
+            raise ValueError(f"Proposal already {prop['status']}")
+        if approve:
+            for tid in json.loads(prop["token_ids_json"]):
+                tok = conn.execute("SELECT * FROM opd_tokens WHERE id = ?", (tid,)).fetchone()
+                # Skip tokens that changed since the proposal (called, cancelled, already moved)
+                if not tok or tok["status"] != "WAITING" or tok["doctor_id"] != prop["from_doctor_id"]:
+                    continue
+                conn.execute(
+                    "UPDATE opd_tokens SET doctor_id = ?, reassigned_from_doctor_id = ? WHERE id = ?",
+                    (prop["to_doctor_id"], prop["from_doctor_id"], tid),
+                )
+                moved.append(dict(tok))
+            _recompute_doctor_wait_times(conn, prop["to_doctor_id"])
+            _recompute_doctor_wait_times(conn, prop["from_doctor_id"])
+        conn.execute(
+            "UPDATE opd_rebalance_proposals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?",
+            ("APPROVED" if approve else "REJECTED", actor_id, _utcnow().isoformat(), proposal_id),
+        )
+        conn.commit()
+        to_name = (conn.execute("SELECT doctor_name FROM doctor_opd_state WHERE doctor_id = ?", (prop["to_doctor_id"],)).fetchone() or [prop["to_doctor_id"]])[0]
+    finally:
+        conn.close()
+
+    for tok in moved:
+        new = get_token(tok["id"])
+        events.publish("OPD_TOKEN_REBALANCED", {"token_id": tok["id"], "from": prop["from_doctor_id"], "to": prop["to_doctor_id"]},
+                       source_agent="OPDRebalancer")
+        send_patient_alert(
+            patient_id=tok["patient_id"],
+            phone=tok["patient_phone"],
+            title=f"Token {tok['token_number']} moved to a free doctor",
+            message=f"Your doctor is running {prop['delay_mins']} min late. You now see {to_name}; new wait ~{new['predicted_wait_mins']} min.",
+        )
+    registry.log_audit_event(
+        agent_id=actor_id, role="STAFF", action="OPD_REBALANCE_APPROVED" if approve else "OPD_REBALANCE_REJECTED",
+        target_resource=f"RebalanceProposal/{proposal_id}", status="SUCCESS",
+        reasoning=f"Moved {len(moved)} tokens {prop['from_doctor_id']} -> {prop['to_doctor_id']}", tenant_id=tenant_id,
+    )
+    return {"id": proposal_id, "status": "APPROVED" if approve else "REJECTED", "moved_count": len(moved),
+            "moved_tokens": [t["token_number"] for t in moved]}
+
+
+def set_doctor_availability(tenant_id: str, doctor_id: str, available: bool) -> Dict[str, Any]:
+    conn = get_db()
+    try:
+        if not _doctor(conn, doctor_id, tenant_id):
+            raise LookupError("Doctor not found")
+        conn.execute("UPDATE doctor_opd_state SET available = ?, updated_at = CURRENT_TIMESTAMP WHERE doctor_id = ?",
+                     (1 if available else 0, doctor_id))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"doctor_id": doctor_id, "available": available}
+
+
+# ---------------------------------------------------------------------------
+# Mode A: HMS ingestion (simulation + real connector rows)
+# ---------------------------------------------------------------------------
+def ingest_visit_rows(tenant_id: str, rows: List[Dict[str, Any]], source_mode: str = "HMS_CONNECTOR") -> Dict[str, Any]:
+    """Validate and load completed-visit events from a hospital HMS (connector JSON or CSV)."""
+    accepted, rejected = 0, []
+    conn = get_db()
+    try:
+        for idx, r in enumerate(rows):
+            try:
+                arr, start, end = _parse(r["arrival_time"]), _parse(r["service_start"]), _parse(r["service_end"])
+                if not (arr and start and end) or not (arr <= start < end):
+                    raise ValueError("times must satisfy arrival_time <= service_start < service_end")
+                doctor_id, dept = str(r["doctor_id"]).strip(), str(r["department"]).strip()
+                if not doctor_id or not dept:
+                    raise ValueError("doctor_id and department are required")
+                vtype = str(r.get("visit_type") or "WALK_IN").upper()
+                if vtype not in {"BOOKED", "WALK_IN"}:
+                    raise ValueError("visit_type must be BOOKED or WALK_IN")
+                wait = round((start - arr).total_seconds() / 60.0, 1)
+                consult = round((end - start).total_seconds() / 60.0, 1)
+                if consult > 240 or wait > 720:
+                    raise ValueError("implausible duration")
+                conn.execute(
+                    """
+                    INSERT INTO opd_etl_records
+                    (id, tenant_id, source_mode, doctor_id, department, service_type, visit_type,
+                     arrival_time, service_start, service_end, actual_wait_mins, actual_consult_mins)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (f"ETL-{uuid.uuid4().hex[:8].upper()}", tenant_id, source_mode, doctor_id, dept,
+                     str(r.get("service_type") or "CONSULTATION").upper(), vtype,
+                     arr.isoformat(), start.isoformat(), end.isoformat(), wait, consult),
+                )
+                accepted += 1
+            except (KeyError, ValueError, TypeError) as exc:
+                rejected.append({"row": idx + 1, "error": str(exc)})
+        conn.commit()
+    finally:
+        conn.close()
+    registry.log_audit_event(
+        agent_id=f"connector:{tenant_id}", role="SYSTEM", action="OPD_VISITS_INGESTED", target_resource="opd_etl_records",
+        status="SUCCESS" if not rejected else "PARTIAL", reasoning=f"accepted={accepted} rejected={len(rejected)} via {source_mode}",
+        tenant_id=tenant_id,
+    )
+    return {"accepted": accepted, "rejected": rejected}
+
+
+def simulate_hms_etl_batch(tenant_id: str = "hosp_a", batch_size: int = 8) -> Dict[str, Any]:
+    """Demo only: generate synthetic completed HMS visits and push them through the real ingestion path."""
+    ensure_opd_doctors_seeded()
+    rng = random.Random()
+    now = _utcnow()
+    conn = get_db()
+    try:
+        docs = conn.execute(
+            "SELECT doctor_id, department, avg_consult_mins FROM doctor_opd_state WHERE COALESCE(tenant_id, 'hosp_a') = ?",
+            (tenant_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    rows = []
+    for i in range(max(1, min(batch_size, 200))):
+        doc = rng.choice(docs)
+        arr = now - timedelta(minutes=90 + i * 10)
+        start = arr + timedelta(minutes=round(rng.uniform(6.0, 28.0), 1))
+        end = start + timedelta(minutes=round(max(5.0, float(doc["avg_consult_mins"]) + rng.uniform(-2.0, 2.5)), 1))
+        rows.append({"doctor_id": doc["doctor_id"], "department": doc["department"],
+                     "visit_type": "BOOKED" if i % 2 == 0 else "WALK_IN",
+                     "arrival_time": arr.isoformat(), "service_start": start.isoformat(), "service_end": end.isoformat()})
+    result = ingest_visit_rows(tenant_id, rows, source_mode="HMS_SIMULATION")
+    refresh_consult_averages(tenant_id)
+    return {"ingested_rows": result["accepted"], "rejected": result["rejected"]}
+
+
+def refresh_consult_averages(tenant_id: str) -> None:
+    """Update each doctor's rolling consult duration from validated history and refresh ETAs."""
+    conn = get_db()
+    try:
+        for doc in conn.execute("SELECT doctor_id FROM doctor_opd_state WHERE COALESCE(tenant_id, 'hosp_a') = ?", (tenant_id,)).fetchall():
+            avg_row = conn.execute(
+                "SELECT AVG(actual_consult_mins) AS avg_c FROM (SELECT actual_consult_mins FROM opd_etl_records "
+                "WHERE doctor_id = ? AND tenant_id = ? ORDER BY service_end DESC LIMIT 200)",
+                (doc["doctor_id"], tenant_id),
+            ).fetchone()
+            if avg_row and avg_row["avg_c"]:
+                conn.execute("UPDATE doctor_opd_state SET avg_consult_mins = ? WHERE doctor_id = ?",
+                             (round(float(avg_row["avg_c"]), 1), doc["doctor_id"]))
+            _recompute_doctor_wait_times(conn, doc["doctor_id"])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Read models
+# ---------------------------------------------------------------------------
+def get_opd_notifications(tenant_id: str, limit: int = 12, patient_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    conn = get_db()
+    try:
+        if patient_id:
+            rows = conn.execute(
+                "SELECT id, patient_id, title, message, type, created_at FROM patient_notifications "
+                "WHERE patient_id = ? ORDER BY created_at DESC LIMIT ?",
+                (patient_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT n.id, n.patient_id, n.title, n.message, n.type, n.created_at
+                FROM patient_notifications n JOIN patients p ON p.id = n.patient_id
+                WHERE n.type LIKE 'OPD_%' AND COALESCE(p.tenant_id, 'hosp_a') = ?
+                ORDER BY n.created_at DESC LIMIT ?
+                """,
+                (tenant_id, limit),
+            ).fetchall()
     finally:
         conn.close()
     return [dict(r) for r in rows]
 
 
-def get_live_queue(department: Optional[str] = None) -> Dict[str, Any]:
+def _today_tokens(conn, tenant_id: str, department: Optional[str] = None, doctor_id: Optional[str] = None):
+    q = "SELECT * FROM opd_tokens WHERE COALESCE(tenant_id, 'hosp_a') = ? AND queue_date = ?"
+    params: List[Any] = [tenant_id, local_today()]
+    if department:
+        q += " AND department = ?"
+        params.append(department)
+    if doctor_id:
+        q += " AND doctor_id = ?"
+        params.append(doctor_id)
+    rows = [dict(r) for r in conn.execute(q, params).fetchall()]
+    order = {"IN_CONSULTATION": 0, "CALLED": 1, "WAITING": 2, "COMPLETED": 3, "NO_SHOW": 4}
+    return sorted(rows, key=lambda r: (order.get(r["status"], 9), _queue_key(r)))
+
+
+def get_live_queue(tenant_id: str, department: Optional[str] = None) -> Dict[str, Any]:
     ensure_opd_doctors_seeded()
     conn = get_db()
     try:
-        doctors = conn.execute("SELECT * FROM doctor_opd_state ORDER BY department, doctor_id").fetchall()
-        if department:
-            tokens = conn.execute(
-                "SELECT * FROM opd_tokens WHERE department = ? ORDER BY check_in_time ASC",
-                (department,),
-            ).fetchall()
-        else:
-            tokens = conn.execute("SELECT * FROM opd_tokens ORDER BY check_in_time ASC").fetchall()
-
+        doctors = conn.execute(
+            "SELECT * FROM doctor_opd_state WHERE COALESCE(tenant_id, 'hosp_a') = ? ORDER BY department, doctor_id",
+            (tenant_id,),
+        ).fetchall()
+        tokens = _today_tokens(conn, tenant_id, department)
         etl_stats_row = conn.execute(
             """
-            SELECT COUNT(*) AS total_visits,
-                   ROUND(AVG(actual_wait_mins), 1) AS avg_actual_wait,
+            SELECT COUNT(*) AS total_visits, ROUND(AVG(actual_wait_mins), 1) AS avg_actual_wait,
                    ROUND(AVG(actual_consult_mins), 1) AS avg_actual_consult
-            FROM opd_etl_records
-            """
+            FROM opd_etl_records WHERE tenant_id = ?
+            """,
+            (tenant_id,),
         ).fetchone()
         active_model = conn.execute(
             "SELECT * FROM opd_model_versions WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
     finally:
         conn.close()
-
     return {
-        "model_note": "ML Wait-Time Stub active (swap predict_wait_minutes() with trained scikit-learn/XGBoost model).",
-        "model_info": dict(active_model) if active_model else {"version": "v1.0-stub", "val_rmse_mins": 3.8, "training_rows": 0},
+        "queue_date": local_today(),
+        "model_info": dict(active_model) if active_model else {"version": "v1.0-baseline", "val_rmse_mins": 3.8, "training_rows": 0},
         "etl_stats": dict(etl_stats_row) if etl_stats_row else {"total_visits": 0, "avg_actual_wait": 0, "avg_actual_consult": 0},
         "doctors": [dict(d) for d in doctors],
-        "tokens": [dict(t) for t in tokens],
-        "recent_alerts": get_opd_notifications(limit=10),
+        "tokens": tokens,
+        "proposals": list_proposals(tenant_id),
+        "recent_alerts": get_opd_notifications(tenant_id, limit=10),
     }
+
+
+def get_doctor_queue(tenant_id: str, doctor_id: str) -> Dict[str, Any]:
+    conn = get_db()
+    try:
+        doc = _doctor(conn, doctor_id, tenant_id)
+        tokens = _today_tokens(conn, tenant_id, doctor_id=doctor_id)
+    finally:
+        conn.close()
+    return {"queue_date": local_today(), "doctor": dict(doc) if doc else None, "tokens": tokens}
+
+
+def get_patient_tokens(patient_id: str) -> List[Dict[str, Any]]:
+    """Patient view: today's tokens with position, people ahead and live wait (no other patients' data)."""
+    conn = get_db()
+    try:
+        mine = conn.execute(
+            "SELECT * FROM opd_tokens WHERE patient_id = ? AND queue_date = ? ORDER BY check_in_time",
+            (patient_id, local_today()),
+        ).fetchall()
+        out = []
+        for t in mine:
+            same = conn.execute(
+                "SELECT * FROM opd_tokens WHERE doctor_id = ? AND queue_date = ? AND status IN ('CALLED', 'WAITING')",
+                (t["doctor_id"], t["queue_date"]),
+            ).fetchall()
+            ordered = [r for r in same if r["status"] == "CALLED"] + sorted((r for r in same if r["status"] == "WAITING"), key=_queue_key)
+            ahead = next((i for i, r in enumerate(ordered) if r["id"] == t["id"]), None)
+            doc = conn.execute("SELECT doctor_name, delay_mins FROM doctor_opd_state WHERE doctor_id = ?", (t["doctor_id"],)).fetchone()
+            out.append({
+                "id": t["id"], "token_number": t["token_number"], "status": t["status"],
+                "doctor_id": t["doctor_id"], "doctor_name": doc["doctor_name"] if doc else t["doctor_id"],
+                "doctor_delay_mins": doc["delay_mins"] if doc else 0, "department": t["department"],
+                "visit_type": t["visit_type"], "scheduled_time": t["scheduled_time"],
+                "people_ahead": ahead if t["status"] == "WAITING" else 0,
+                "predicted_wait_mins": t["predicted_wait_mins"] if t["status"] == "WAITING" else 0,
+                "reassigned_from_doctor_id": t["reassigned_from_doctor_id"], "encounter_id": t["encounter_id"],
+                "check_in_time": t["check_in_time"],
+            })
+    finally:
+        conn.close()
+    return out
+
+
+def seed_today_demo_queue(tenant_id: str = "hosp_a") -> None:
+    """Demo convenience: if today's queue is empty, check in a few registered patients."""
+    ensure_opd_doctors_seeded()
+    conn = get_db()
+    try:
+        has = conn.execute("SELECT COUNT(*) FROM opd_tokens WHERE tenant_id = ? AND queue_date = ?",
+                           (tenant_id, local_today())).fetchone()[0]
+    finally:
+        conn.close()
+    if has:
+        return
+    slot = (local_now() + timedelta(minutes=10)).strftime("%H:%M")
+    plan = [("pat001", "doc001", "BOOKED", slot), ("pat002", "doc001", "WALK_IN", None),
+            ("pat003", "doc001", "WALK_IN", None), ("pat004", "doc005", "BOOKED", slot),
+            ("pat005", "doc006", "WALK_IN", None)]
+    for pid, did, vt, st in plan:
+        try:
+            issue_token(tenant_id, pid, did, vt, st, issued_by="recep001")
+        except Exception:
+            pass

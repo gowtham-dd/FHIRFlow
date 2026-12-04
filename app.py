@@ -73,12 +73,51 @@ app = FastAPI(
     version="1.0.0"
 )
 
+from config import CORS_ORIGINS, DEMO_SEED
+
+
+# Secure by default: every /api route needs a valid Bearer token unless explicitly public.
+PUBLIC_API_PREFIXES = (
+    "/api/auth/login",
+    "/api/auth/demo-users",
+    "/api/opd/predict-wait",
+    "/api/medicines/search",
+    "/api/prescriptions/drugs",
+    "/api/connector/",  # authenticated with X-Connector-Key instead
+)
+
+
+class RequireAuthMiddleware:
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/api") and scope["method"] != "OPTIONS"                 and not scope["path"].startswith(PUBLIC_API_PREFIXES):
+            headers = dict(scope.get("headers") or [])
+            auth_header = headers.get(b"authorization", b"").decode("latin-1")
+            ok = False
+            if auth_header.lower().startswith("bearer "):
+                try:
+                    from auth import decode_access_token
+                    decode_access_token(auth_header[7:].strip())
+                    ok = True
+                except HTTPException:
+                    ok = False
+            if not ok:
+                resp = JSONResponse({"detail": "Authentication required"}, status_code=401,
+                                    headers={"WWW-Authenticate": "Bearer"})
+                await resp(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(RequireAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Connector-Key"],
 )
 
 import database as _db_init
@@ -89,11 +128,34 @@ from routers.auth_router import router as auth_router
 from routers.records_router import router as records_router
 from routers.rx_router import router as rx_router
 from routers.opd_router import router as opd_router
+from routers.clinical_router import router as clinical_router
+from routers.connector_router import ensure_dev_connector_key, router as connector_router
+from auth import get_current_user, ensure_users_seeded
 
 app.include_router(auth_router)
 app.include_router(records_router)
 app.include_router(rx_router)
 app.include_router(opd_router)
+app.include_router(clinical_router)
+app.include_router(connector_router)
+
+
+def _seed_fhirflow_demo() -> None:
+    """Reference + demo data at startup (never on request paths)."""
+    from services import consent_service, opd_service, patient_registry, rx_safety
+
+    ensure_dev_connector_key()
+    opd_service.ensure_opd_doctors_seeded()
+    if not DEMO_SEED:
+        return
+    ensure_users_seeded()
+    patient_registry.seed_demo_patients()
+    consent_service.seed_demo_reports_and_consents()
+    rx_safety.seed_demo_prescriptions()
+    opd_service.seed_today_demo_queue("hosp_a")
+
+
+_seed_fhirflow_demo()
 
 UPLOAD_FOLDER = 'uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -562,7 +624,7 @@ async def get_events(limit: int = 50):
     return {'events': events.get_recent_events(limit=limit)}
 
 @app.post("/api/events/publish")
-async def publish_event(data: dict):
+async def publish_event(data: dict, user: dict = Depends(require_role(["ADMIN"]))):
     """Publish event to Hospital Event Bus"""
     event_type = data.get('event_type')
     payload = data.get('payload', {})
@@ -714,9 +776,9 @@ async def trace_bottleneck(patient_id: str = "pat001"):
     }
 
 @app.get("/api/audit-trail")
-async def get_audit_trail(limit: int = 50):
-    """Fetch recent FHIR AuditEvent compliance trail"""
-    return {"audit_events": registry.get_audit_trail(limit=limit)}
+async def get_audit_trail(limit: int = 50, user: dict = Depends(require_role(["ADMIN"]))):
+    """Fetch recent FHIR AuditEvent compliance trail (admin, own hospital)"""
+    return {"audit_events": registry.get_audit_trail(limit=limit, tenant_id=user.get("tenant_id"))}
 
 # --- HOSPITAL DB API ENDPOINTS ---
 import database
@@ -769,15 +831,26 @@ async def ingest_patient_document_api(
         
     return patient_intake_agent.PatientIntakeAgent.parse_intake_document(doc_text, filename)
 
+def _assert_patient_view(user: dict, patient_id: str) -> None:
+    from services import patient_registry
+    p = patient_registry.get_patient(patient_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not patient_registry.can_view_patient(user, p):
+        raise HTTPException(status_code=403, detail="Not allowed to view this patient")
+
+
 @app.get("/api/patient/{patient_id}/notifications")
-async def get_patient_notifications_api(patient_id: str):
+async def get_patient_notifications_api(patient_id: str, user: dict = Depends(get_current_user)):
+    _assert_patient_view(user, patient_id)
     """Fetch care notifications and visit instructions for patient care hub"""
     return {"notifications": database.get_patient_notifications(patient_id)}
 
 import agents.patient_navigator_agent as patient_navigator_agent
 
 @app.get("/api/patient/profile/{patient_id}")
-async def get_patient_profile_api(patient_id: str):
+async def get_patient_profile_api(patient_id: str, user: dict = Depends(get_current_user)):
+    _assert_patient_view(user, patient_id)
     """Get complete patient profile, active insurance policy, and cash threshold"""
     return database.get_patient_profile(patient_id)
 

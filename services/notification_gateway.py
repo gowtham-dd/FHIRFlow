@@ -23,6 +23,7 @@ def send_patient_alert(
     phone: Optional[str] = None,
     channel: str = "WHATSAPP",
     action_required: Optional[str] = None,
+    notif_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     notif_id = f"NTF-{uuid.uuid4().hex[:8].upper()}"
     conn = get_db()
@@ -35,7 +36,7 @@ def send_patient_alert(
                 INSERT INTO patient_notifications (id, patient_id, title, message, type, action_required)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (notif_id, patient_id, title, message, f"OPD_{channel}", action_required or ""),
+                (notif_id, patient_id, title, message, notif_type or f"OPD_{channel}", action_required or ""),
             )
             conn.commit()
     finally:

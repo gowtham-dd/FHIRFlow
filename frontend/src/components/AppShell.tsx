@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { AuthUser, getStoredUser } from '@/lib/auth';
 import Link from 'next/link';
 import { Clock, HeartPulse, LogOut, Menu, Pill, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { cx } from './ui';
@@ -38,7 +39,15 @@ export default function AppShell<T extends string>({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const meta = ROLE_META[role];
+  const [signedIn, setSignedIn] = useState<AuthUser | null>(null);
+  useEffect(() => {
+    Promise.resolve().then(() => setSignedIn(getStoredUser()));
+  }, []);
+  const base = ROLE_META[role];
+  // Show the actual signed-in person, not a hardcoded demo name
+  const meta = signedIn && signedIn.role === role
+    ? { ...base, person: signedIn.name, initials: signedIn.name.replace(/^Dr\.\s*/, '').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() }
+    : base;
   const activeItem = nav.find((n) => n.id === active);
 
   const sidebar = (

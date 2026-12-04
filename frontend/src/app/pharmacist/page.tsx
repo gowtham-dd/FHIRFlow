@@ -41,7 +41,8 @@ interface RxLineItem {
 interface RxQueueItem {
   id: string;
   patient_id: string;
-  patient_age: number;
+  doctor_id?: string;
+  patient_age: number | null;
   patient_weight_kg: number | null;
   patient_allergies?: string[];
   min_confidence: number;
@@ -90,9 +91,10 @@ export default function SafeRxPharmacistPage() {
   const [drugName, setDrugName] = useState('Dolo');
   const [strength, setStrength] = useState('650 mg');
   const [freqConf, setFreqConf] = useState(0.67);
-  const [age, setAge] = useState(42);
-  const [weight, setWeight] = useState(68);
-  const [allergies, setAllergies] = useState('Penicillin');
+  const [patientId, setPatientId] = useState('pat001');
+  const [prescriberId, setPrescriberId] = useState('doc001');
+  const [patients, setPatients] = useState<{ id: string; name: string; age?: number | null; weight_kg?: number | null; allergies: string[]; current_meds: string[] }[]>([]);
+  const [allergies, setAllergies] = useState('');
   const [currentMeds, setCurrentMeds] = useState('');
 
   // Add Medicine form
@@ -110,14 +112,16 @@ export default function SafeRxPharmacistPage() {
 
   const loadAll = async (q = medQuery) => {
     const [qRes, mRes] = await Promise.all([
-      authFetch('/api/pharmacist/queue?include_all=true'),
+      authFetch('/api/prescriptions'),
       authFetch(`/api/medicines/search?q=${encodeURIComponent(q)}`),
     ]);
     if (qRes.ok) {
       const d = await qRes.json();
-      setQueue(d.queue || []);
-      if (!selectedFhir && d.queue?.length) setSelectedFhir(d.queue[0]);
+      setQueue(d.prescriptions || []);
+      if (!selectedFhir && d.prescriptions?.length) setSelectedFhir(d.prescriptions[0]);
     }
+    const ptRes = await authFetch('/api/registry/patients');
+    if (ptRes.ok) setPatients((await ptRes.json()).patients || []);
     if (mRes.ok) {
       const m = await mRes.json();
       setMedicines(m.medicines || []);
@@ -134,7 +138,7 @@ export default function SafeRxPharmacistPage() {
   useEffect(() => {
     const init = async () => {
       let current = getStoredUser();
-      if (!current || !['PHARMACIST', 'ADMIN', 'DOCTOR', 'PATIENT'].includes(current.role)) {
+      if (!current || !['PHARMACIST', 'DOCTOR'].includes(current.role)) {
         current = await loginDemoUser('pharm001', 'demo');
       }
       setUser(current);
@@ -156,16 +160,15 @@ export default function SafeRxPharmacistPage() {
     setUploading(true);
     try {
       const fd = new FormData();
-      fd.append('patient_id', 'pat001');
-      fd.append('patient_age', String(age));
-      fd.append('patient_weight_kg', String(weight));
-      fd.append('patient_allergies', allergies);
-      fd.append('current_meds', currentMeds);
+      fd.append('patient_id', patientId);
+      if (user?.role === 'PHARMACIST') fd.append('prescriber_id', prescriberId);
+      fd.append('extra_allergies', allergies);
+      fd.append('extra_current_meds', currentMeds);
       fd.append('file', rxFile);
       const res = await authFetch('/api/prescriptions/upload', { method: 'POST', body: fd });
       const d = await res.json();
       if (res.ok) {
-        setMsg(`Gemini 3.8 Flash extracted ${d.id}: ${d.status} (min conf ${Math.round(d.min_confidence * 100)}%)`);
+        setMsg(`Gemini extracted ${d.id}: ${d.status} (min conf ${Math.round(d.min_confidence * 100)}%)`);
         await loadAll();
       } else {
         setMsg(d.detail || 'Upload failed');
@@ -180,11 +183,10 @@ export default function SafeRxPharmacistPage() {
     const res = await authFetch('/api/prescriptions/digitize', {
       method: 'POST',
       body: JSON.stringify({
-        patient_id: 'pat001',
-        patient_age: Number(age),
-        patient_weight_kg: Number(weight),
-        patient_allergies: allergies.split(',').map((s) => s.trim()).filter(Boolean),
-        current_meds: currentMeds.split(',').map((s) => s.trim()).filter(Boolean),
+        patient_id: patientId,
+        prescriber_id: user?.role === 'PHARMACIST' ? prescriberId : undefined,
+        extra_allergies: allergies.split(',').map((s) => s.trim()).filter(Boolean),
+        extra_current_meds: currentMeds.split(',').map((s) => s.trim()).filter(Boolean),
         items: [
           {
             raw_text: `${drugName} ${strength}`,
@@ -231,26 +233,43 @@ export default function SafeRxPharmacistPage() {
     setDraftItems((prev) => prev.map((it, i) => (i === idx ? { ...it, [field]: value } : it)));
   };
 
-  const handleReviewRx = async (rxId: string, decision: string) => {
-    const payload: Record<string, unknown> = {
-      decision,
-      notes: `Action by ${user?.user_id} (${user?.role})`,
-    };
-    if (editingRxId === rxId && draftItems.length > 0) {
-      payload.corrected_items = draftItems;
+  const handleReviewRx = async (rx: RxQueueItem, decision: string) => {
+    let notes = '';
+    const serious = rx.safety_flags.filter((f) => ['HIGH', 'CRITICAL'].includes(f.severity));
+    if (decision === 'VERIFIED' && serious.length) {
+      notes = window.prompt(`${serious.length} HIGH/CRITICAL flag(s). Write your override justification (or cancel and reject):`) || '';
+      if (!notes) return;
     }
-    const res = await authFetch(`/api/prescriptions/${rxId}/review`, {
+    if (decision === 'REJECTED') {
+      notes = window.prompt('Reason for rejecting?') || '';
+      if (!notes) return;
+    }
+    const res = await authFetch(`/api/prescriptions/${rx.id}/review`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ decision, notes }),
     });
     const d = await res.json();
     if (res.ok) {
-      setMsg(`Updated ${rxId} -> ${d.status}${editingRxId === rxId ? ' (with inline OCR corrections)' : ''}`);
+      setMsg(`Updated ${rx.id} -> ${d.status}`);
+      await loadAll();
+    } else {
+      setMsg(d.detail || 'Not authorized for this step');
+    }
+  };
+
+  const handleAmendRx = async (rxId: string) => {
+    const res = await authFetch(`/api/prescriptions/${rxId}/amend`, {
+      method: 'POST',
+      body: JSON.stringify({ corrected_items: draftItems, notes: `Corrected by ${user?.user_id}` }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setMsg(`Corrections saved and all safety rules re-run: ${rxId} -> ${d.status} (${d.safety_flags.length} flags)`);
       setEditingRxId(null);
       setDraftItems([]);
       await loadAll();
     } else {
-      setMsg(d.detail || 'Not authorized for this step');
+      setMsg(d.detail || 'Could not save corrections');
     }
   };
 
@@ -324,7 +343,7 @@ export default function SafeRxPharmacistPage() {
               PSID-02 · SafeRx Prescription Digitizer &amp; Medicine Knowledge Base
             </h1>
             <p className="text-xs text-zinc-500">
-              Active User: <strong className="text-zinc-900">{user?.name} ({user?.role})</strong> · LangGraph + Gemini 3.8 Flash + 90% Per-Field Gate
+              Active User: <strong className="text-zinc-900">{user?.name} ({user?.role})</strong> · Patient context from the shared registry · 90% per-field gate · strict sign-off
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -333,9 +352,6 @@ export default function SafeRxPharmacistPage() {
             </button>
             <button onClick={() => switchRole('doc001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'DOCTOR' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white hover:bg-zinc-100'}`}>
               Doctor (doc001)
-            </button>
-            <button onClick={() => switchRole('pat001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'PATIENT' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white hover:bg-zinc-100'}`}>
-              Patient (pat001)
             </button>
           </div>
         </div>
@@ -361,8 +377,14 @@ export default function SafeRxPharmacistPage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
               <form onSubmit={handleImageUpload} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-zinc-900">
-                  <Upload className="h-4 w-4 text-emerald-600" /> Upload Rx Image (Gemini 3.8 Flash)
+                  <Upload className="h-4 w-4 text-emerald-600" /> Upload Rx Image (Gemini)
                 </div>
+                <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded-lg border px-2 py-1.5 text-xs" aria-label="Patient">
+                  {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
+                </select>
+                {user?.role === 'PHARMACIST' && (
+                  <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescribing doctor ID (on the paper Rx)" className="w-full rounded-lg border px-2 py-1.5 text-xs" />
+                )}
                 <input
                   type="file"
                   accept="image/*"
@@ -382,18 +404,29 @@ export default function SafeRxPharmacistPage() {
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-zinc-900 text-sm">Test Per-Field 90% Gate &amp; Safety Rules</span>
                   <div className="flex gap-1.5 text-[11px]">
-                    <button type="button" onClick={() => { setDrugName('Dolo'); setStrength('650 mg'); setFreqConf(0.67); setCurrentMeds(''); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">67% Freq</button>
-                    <button type="button" onClick={() => { setDrugName('Ecosprin'); setStrength('150 mg'); setFreqConf(0.95); setCurrentMeds('Warf'); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">Warfarin+Aspirin</button>
-                    <button type="button" onClick={() => { setDrugName('Mox'); setStrength('500 mg'); setFreqConf(0.96); setAllergies('Penicillin'); setCurrentMeds(''); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">Penicillin Allergy</button>
+                    <button type="button" onClick={() => { setPatientId('pat001'); setDrugName('Dolo'); setStrength('650 mg'); setFreqConf(0.67); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">67% Freq</button>
+                    <button type="button" onClick={() => { setPatientId('pat002'); setDrugName('Ecosprin'); setStrength('150 mg'); setFreqConf(0.95); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">Mary (on Warfarin) + Aspirin</button>
+                    <button type="button" onClick={() => { setPatientId('pat001'); setDrugName('Augmentin 625 Duo'); setStrength('625 mg'); setFreqConf(0.96); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">Robert (Penicillin allergy) + Augmentin</button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+                {(() => {
+                  const p = patients.find((x) => x.id === patientId);
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="rounded-lg border px-2 py-1.5" aria-label="Patient">
+                        {patients.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.id})</option>)}
+                      </select>
+                      {p && <span className="text-zinc-600">Registry: age {p.age ?? '—'} · {p.weight_kg ?? 'no weight'} kg · allergies {p.allergies.join(', ') || 'none'} · meds {p.current_meds.join(', ') || 'none'}</span>}
+                      {user?.role === 'PHARMACIST' && <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescriber ID" className="w-28 rounded-lg border px-2 py-1.5" />}
+                    </div>
+                  );
+                })()}
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
                   <input value={drugName} onChange={(e) => setDrugName(e.target.value)} placeholder="Brand" className="rounded-lg border px-2.5 py-1.5 text-xs" />
                   <input value={strength} onChange={(e) => setStrength(e.target.value)} placeholder="Strength" className="rounded-lg border px-2.5 py-1.5 text-xs" />
                   <input type="number" step="0.01" min="0" max="1" value={freqConf} onChange={(e) => setFreqConf(Number(e.target.value))} title="Frequency Confidence" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input type="number" value={age} onChange={(e) => setAge(Number(e.target.value))} placeholder="Age" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input value={allergies} onChange={(e) => setAllergies(e.target.value)} placeholder="Allergies" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input value={currentMeds} onChange={(e) => setCurrentMeds(e.target.value)} placeholder="Current Meds" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                  <input value={allergies} onChange={(e) => setAllergies(e.target.value)} placeholder="Extra allergies (not in registry)" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                  <input value={currentMeds} onChange={(e) => setCurrentMeds(e.target.value)} placeholder="Extra current meds" className="rounded-lg border px-2.5 py-1.5 text-xs" />
                 </div>
                 <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700">
                   Run LangGraph Safety Pipeline
@@ -410,7 +443,7 @@ export default function SafeRxPharmacistPage() {
                       <Pill className="h-4 w-4 text-emerald-600" />
                       <span className="font-semibold text-zinc-900">{rx.id}</span>
                       <span className="text-xs text-zinc-500">
-                        Patient {rx.patient_id} · Age {rx.patient_age} · {rx.patient_weight_kg ?? 'Missing'} kg · KB {rx.kb_version}
+                        Patient {rx.patient_id} · Prescriber {rx.doctor_id} · Age {rx.patient_age ?? 'unknown'} · {rx.patient_weight_kg ?? 'Missing'} kg · KB {rx.kb_version}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -422,7 +455,7 @@ export default function SafeRxPharmacistPage() {
                           ? 'bg-sky-100 text-sky-800'
                           : rx.status === 'NEEDS_PHARMACIST_REVIEW'
                           ? 'bg-amber-100 text-amber-800'
-                          : rx.status === 'PHARMACIST_VERIFIED' || rx.status === 'REVIEW_READY'
+                          : rx.status === 'PHARMACIST_VERIFIED' || rx.status === 'REVIEW_READY' || rx.status === 'DISPENSED'
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-rose-100 text-rose-800'
                       }`}>
@@ -434,7 +467,10 @@ export default function SafeRxPharmacistPage() {
                   {/* Per-Line Resolved + Per-Field Confidence (or Inline Editor) */}
                   {editingRxId === rx.id ? (
                     <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/40 p-3">
-                      <div className="text-xs font-semibold text-sky-900">Inline OCR Correction Editor (saved on Confirm / Verify)</div>
+                      <div className="flex items-center justify-between">
+                        <div className="text-xs font-semibold text-sky-900">Correct misread fields — every safety rule re-runs on save{user?.role === 'PHARMACIST' ? '; the prescriber must then confirm' : ''}</div>
+                        <button onClick={() => handleAmendRx(rx.id)} className="rounded-lg bg-sky-600 px-3 py-1 text-xs font-medium text-white hover:bg-sky-700">Save &amp; re-check</button>
+                      </div>
                       {draftItems.map((it, idx) => (
                         <div key={idx} className="grid grid-cols-2 gap-2 rounded-lg border bg-white p-2.5 text-xs md:grid-cols-6">
                           <div>
@@ -510,23 +546,28 @@ export default function SafeRxPharmacistPage() {
                   {/* Role-Gated Action Buttons */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex flex-wrap gap-2">
-                      {rx.status !== 'PHARMACIST_VERIFIED' && rx.status !== 'REJECTED' && (user?.role === 'DOCTOR' || user?.role === 'PHARMACIST' || user?.role === 'ADMIN') && (
+                      {!['PHARMACIST_VERIFIED', 'REJECTED', 'DISPENSED'].includes(rx.status) && (user?.role === 'DOCTOR' || user?.role === 'PHARMACIST') && (
                         <button onClick={() => startEditRx(rx)} className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100">
                           {editingRxId === rx.id ? 'Cancel Edit' : 'Edit OCR Fields'}
                         </button>
                       )}
-                      {rx.status === 'PRESCRIBER_CONFIRMATION_REQUIRED' && (user?.role === 'DOCTOR' || user?.role === 'ADMIN') && (
-                        <button onClick={() => handleReviewRx(rx.id, 'CONFIRMED')} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-700">
+                      {rx.status === 'PRESCRIBER_CONFIRMATION_REQUIRED' && user?.role === 'DOCTOR' && (
+                        <button onClick={() => handleReviewRx(rx, 'CONFIRMED')} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-700">
                           Confirm Unclear Instructions (Doctor)
                         </button>
                       )}
-                      {(rx.status === 'NEEDS_PHARMACIST_REVIEW' || rx.status === 'REVIEW_READY') && (user?.role === 'PHARMACIST' || user?.role === 'ADMIN') && (
-                        <button onClick={() => handleReviewRx(rx.id, 'VERIFIED')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700">
+                      {rx.status === 'PHARMACIST_VERIFIED' && user?.role === 'PHARMACIST' && (
+                        <button onClick={() => handleReviewRx(rx, 'DISPENSED')} className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800">
+                          Mark dispensed
+                        </button>
+                      )}
+                      {(rx.status === 'NEEDS_PHARMACIST_REVIEW' || rx.status === 'REVIEW_READY') && user?.role === 'PHARMACIST' && (
+                        <button onClick={() => handleReviewRx(rx, 'VERIFIED')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700">
                           <CheckCircle2 className="h-3.5 w-3.5" /> Verify &amp; Sign Off (Pharmacist)
                         </button>
                       )}
-                      {rx.status !== 'PHARMACIST_VERIFIED' && rx.status !== 'REJECTED' && (user?.role === 'PHARMACIST' || user?.role === 'DOCTOR' || user?.role === 'ADMIN') && (
-                        <button onClick={() => handleReviewRx(rx.id, 'REJECTED')} className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700">
+                      {!['REJECTED', 'DISPENSED'].includes(rx.status) && (user?.role === 'PHARMACIST' || user?.role === 'DOCTOR') && (
+                        <button onClick={() => handleReviewRx(rx, 'REJECTED')} className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700">
                           Reject
                         </button>
                       )}

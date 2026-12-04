@@ -18,66 +18,36 @@ import registry
 
 security_scheme = HTTPBearer(auto_error=False)
 
-# Demo directory of accounts for quick local/hackathon login.
-# In production, back this by hashed passwords in a `users` table or IdP.
-DEMO_USERS: Dict[str, Dict[str, str]] = {
-    "pat001": {
-        "user_id": "pat001",
-        "name": "Aarav Sharma",
-        "role": "PATIENT",
-        "tenant_id": "hosp_a",
-        "password": "demo",
-    },
-    "pat002": {
-        "user_id": "pat002",
-        "name": "Priya Nair",
-        "role": "PATIENT",
-        "tenant_id": "hosp_b",
-        "password": "demo",
-    },
-    "doc001": {
-        "user_id": "doc001",
-        "name": "Dr. Sarah Jenkins",
-        "role": "DOCTOR",
-        "tenant_id": "hosp_a",
-        "password": "demo",
-    },
-    "doc002": {
-        "user_id": "doc002",
-        "name": "Dr. Michael Chang",
-        "role": "DOCTOR",
-        "tenant_id": "hosp_b",
-        "password": "demo",
-    },
-    "lab001": {
-        "user_id": "lab001",
-        "name": "Central Diagnostics Lab",
-        "role": "LAB_TECH",
-        "tenant_id": "hosp_a",
-        "password": "demo",
-    },
-    "pharm001": {
-        "user_id": "pharm001",
-        "name": "Rohan Verma (Pharmacist)",
-        "role": "PHARMACIST",
-        "tenant_id": "hosp_a",
-        "password": "demo",
-    },
-    "admin001": {
-        "user_id": "admin001",
-        "name": "Hospital Ops Admin",
-        "role": "ADMIN",
-        "tenant_id": "hosp_a",
-        "password": "demo",
-    },
-    "recep001": {
-        "user_id": "recep001",
-        "name": "OPD Front Desk",
-        "role": "RECEPTIONIST",
-        "tenant_id": "hosp_a",
-        "password": "demo",
-    },
-}
+# Demo directory of accounts for local/hackathon login (disabled when FHIRFLOW_DEMO_SEED=0).
+# Patient IDs match the shared patient registry (`patients` table) used by every module.
+def _u(uid, name, role, tenant="hosp_a"):
+    return {"user_id": uid, "name": name, "role": role, "tenant_id": tenant, "password": "demo"}
+
+
+DEMO_USERS: Dict[str, Dict[str, str]] = {u["user_id"]: u for u in [
+    _u("pat001", "Robert Johnson", "PATIENT"),
+    _u("pat002", "Mary Smith", "PATIENT"),
+    _u("pat003", "David Miller", "PATIENT"),
+    _u("pat004", "Aarav Sharma", "PATIENT"),
+    _u("pat005", "Priya Nair", "PATIENT"),
+    _u("pat006", "Ananya Menon", "PATIENT"),
+    _u("doc001", "Dr. Sarah Jenkins", "DOCTOR"),
+    _u("doc003", "Dr. Elena Rostova", "DOCTOR"),
+    _u("doc004", "Dr. James Wilson", "DOCTOR"),
+    _u("doc005", "Dr. Arjun Rao", "DOCTOR"),
+    _u("doc006", "Dr. Kavya Iyer", "DOCTOR"),
+    _u("doc002", "Dr. Michael Chang", "DOCTOR", "hosp_b"),
+    _u("lab001", "Central Diagnostics Lab", "LAB_TECH"),
+    _u("pharm001", "Rohan Verma (Pharmacist)", "PHARMACIST"),
+    _u("admin001", "Hospital Ops Admin", "ADMIN"),
+    _u("recep001", "OPD Front Desk", "RECEPTIONIST"),
+]}
+
+STAFF_ROLES = {"DOCTOR", "RECEPTIONIST", "PHARMACIST", "ADMIN", "LAB_TECH"}
+
+
+def tenant_of(user: Dict[str, Any]) -> str:
+    return str(user.get("tenant_id") or "hosp_a")
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -152,22 +122,39 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def ensure_users_seeded() -> None:
+    """Upsert demo accounts (identity fields only; existing passwords are kept)."""
+    from config import DEMO_SEED
+
+    if not DEMO_SEED:
+        return
     try:
         conn = get_db()
-        cnt = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if cnt == 0:
-            rows = [
-                (u["user_id"], u["name"], u["role"], u["tenant_id"], hash_password(u["password"], u["user_id"]))
-                for u in DEMO_USERS.values()
-            ]
-            conn.executemany(
+        for u in DEMO_USERS.values():
+            conn.execute(
                 "INSERT OR IGNORE INTO users (user_id, name, role, tenant_id, password_hash) VALUES (?, ?, ?, ?, ?)",
-                rows,
+                (u["user_id"], u["name"], u["role"], u["tenant_id"], hash_password(u["password"], u["user_id"])),
             )
-            conn.commit()
+            conn.execute(
+                "UPDATE users SET name = ?, role = ?, tenant_id = ? WHERE user_id = ?",
+                (u["name"], u["role"], u["tenant_id"], u["user_id"]),
+            )
+        conn.commit()
         conn.close()
     except Exception:
         pass
+
+
+def get_user(user_id: str) -> Optional[Dict[str, str]]:
+    """Look up a registered user (id, name, role, tenant) without credentials."""
+    try:
+        conn = get_db()
+        row = conn.execute("SELECT user_id, name, role, tenant_id FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        conn.close()
+        if row:
+            return dict(row)
+    except Exception:
+        pass
+    return None
 
 
 def authenticate_user(user_id: str, password: str) -> Optional[Dict[str, str]]:
@@ -186,10 +173,16 @@ def authenticate_user(user_id: str, password: str) -> Optional[Dict[str, str]]:
             }
     except Exception:
         pass
-    user = DEMO_USERS.get(user_id)
-    if not user or user["password"] != password:
+    return None
+
+
+async def get_optional_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
+) -> Optional[Dict[str, Any]]:
+    """Return JWT claims when a Bearer token is present, else None (for public endpoints)."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
         return None
-    return user
+    return decode_access_token(credentials.credentials)
 
 
 async def get_current_user(

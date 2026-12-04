@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from './api';
+import { apiFetch, getApiBaseUrl } from './api';
 
 export type StudioRole = 'ADMIN' | 'DOCTOR' | 'LAB_TECH' | 'PATIENT';
 
@@ -38,7 +38,7 @@ export async function streamStudio(opts: {
   signal?: AbortSignal;
   onEvent: (e: StudioEvent) => void;
 }) {
-  const res = await fetch(`${getApiBaseUrl()}/api/studio/chat`, {
+  const res = await apiFetch(`${getApiBaseUrl()}/api/studio/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: opts.signal,
@@ -76,7 +76,7 @@ export async function streamStudio(opts: {
 
 export async function fetchStudioCapabilities(role: StudioRole): Promise<Array<{ name: string; description: string; writes: boolean }>> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/studio/capabilities?role=${role}`, { cache: 'no-store' });
+    const res = await apiFetch(`${getApiBaseUrl()}/api/studio/capabilities?role=${role}`, { cache: 'no-store' });
     if (!res.ok) return [];
     const data = await res.json();
     return data.tools || [];
