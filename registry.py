@@ -9,9 +9,9 @@ import logging
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
-logger = logging.getLogger("agent_registry")
+from config import DB_PATH, get_db
 
-DB_PATH = "data/claims.db"
+logger = logging.getLogger("agent_registry")
 
 # Role & Scope Permission Matrix (NIST AI RMF Compliant)
 ROLE_PERMISSIONS = {
@@ -20,7 +20,13 @@ ROLE_PERMISSIONS = {
         "view_surgery_readiness",
         "approve_surgery_clearance",
         "review_cpt_adjustments",
-        "trigger_claims_agent"
+        "trigger_claims_agent",
+        "search_consented_reports",
+        "create_prescription",
+        "prescriber_confirm_rx",
+        "submit_medicine",
+        "view_drug_interactions",
+        "manage_opd_queue",
     ],
     "ADMIN": [
         "view_command_center",
@@ -28,26 +34,49 @@ ROLE_PERMISSIONS = {
         "view_event_stream",
         "manage_claims_engine",
         "view_escalation_tickets",
-        "trigger_claims_agent"
+        "trigger_claims_agent",
+        "view_audit_trail",
+        "verify_medicine",
+        "prescriber_confirm_rx",
+        "manage_opd_queue",
+        "rebalance_opd_queue",
     ],
     "LAB_TECH": [
         "view_pending_lab_orders",
         "upload_lab_results",
         "emit_lab_ready_event",
-        "trigger_claims_agent"
+        "trigger_claims_agent",
+        "upload_patient_report",
     ],
     "PATIENT": [
         "view_my_claims",
         "interact_voice_agent_5b",
         "view_care_plan",
-        "trigger_claims_agent"
-    ]
+        "trigger_claims_agent",
+        "upload_patient_report",
+        "manage_my_consents",
+        "view_my_audit_trail",
+        "submit_medicine",
+        "book_opd_token",
+    ],
+    "PHARMACIST": [
+        "view_pharmacist_queue",
+        "verify_prescription",
+        "verify_medicine",
+        "submit_medicine",
+        "view_drug_interactions",
+    ],
+    "RECEPTIONIST": [
+        "manage_opd_queue",
+        "book_opd_token",
+        "rebalance_opd_queue",
+    ],
 }
 
 def init_audit_store():
     """Ensure fhir_audit_events table exists in SQLite database"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db()
         cursor = conn.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS fhir_audit_events (
@@ -71,10 +100,10 @@ init_audit_store()
 
 
 def check_permission(agent_or_role: str, action: str) -> bool:
-    """Verify if a role or agent has authorization for a specific action"""
+    """Verify if a role or agent has authorization for a specific action."""
     role_key = agent_or_role.upper()
     allowed_actions = ROLE_PERMISSIONS.get(role_key, [])
-    return action in allowed_actions or "trigger_claims_agent" in allowed_actions
+    return action in allowed_actions
 
 
 def log_audit_event(
@@ -99,7 +128,7 @@ def log_audit_event(
     }
 
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db()
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -122,7 +151,7 @@ def log_audit_event(
 def get_audit_trail(limit: int = 50) -> List[Dict[str, Any]]:
     """Fetch recent FHIR AuditEvents for compliance monitoring"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db()
         cursor = conn.cursor()
         cursor.execute(
             "SELECT id, agent_id, role, action, target_resource, status, reasoning, timestamp FROM fhir_audit_events ORDER BY id DESC LIMIT ?",

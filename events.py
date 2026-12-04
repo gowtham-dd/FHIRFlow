@@ -10,19 +10,18 @@ import logging
 from typing import Callable, Dict, List, Any
 from datetime import datetime
 
+from config import DB_PATH, get_db
+
 logger = logging.getLogger("hospital_events")
 logger.setLevel(logging.INFO)
 
 # In-memory subscription registry
 _subscribers: Dict[str, List[Callable[[Dict[str, Any]], None]]] = {}
 
-# Event Store DB Path
-DB_PATH = "data/claims.db"
-
 def init_event_store():
     """Ensure events table exists in SQLite database"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db()
         cursor = conn.cursor()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS hospital_events (
@@ -65,7 +64,7 @@ def publish(event_type: str, payload: Dict[str, Any], source_agent: str = "SYSTE
 
     # 1. Persist to DB
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db()
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO hospital_events (event_type, payload, source_agent) VALUES (?, ?, ?)",
@@ -98,7 +97,7 @@ publish_event = publish
 def get_recent_events(limit: int = 50) -> List[Dict[str, Any]]:
     """Retrieve recent hospital events for live stream console UI"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db()
         cursor = conn.cursor()
         cursor.execute(
             "SELECT id, event_type, payload, source_agent, timestamp FROM hospital_events ORDER BY id DESC LIMIT ?",

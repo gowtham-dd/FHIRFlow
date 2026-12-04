@@ -10,15 +10,13 @@ import logging
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 
-DB_PATH = "data/claims.db"
+from config import DB_PATH, get_db
+
 logger = logging.getLogger("hospital_db")
 
 def get_connection():
-    """Get SQLite database connection"""
-    os.makedirs("data", exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    """Get SQLite database connection (WAL-mode via config.get_db)"""
+    return get_db()
 
 def init_db():
     """Initialize all hospital database tables and populate seed data"""
@@ -245,6 +243,201 @@ def init_db():
         """)
     except Exception as e:
         logger.warning(f"Scans deduplication error: {e}")
+
+    # 11. PSID-03: Patient Reports & Auto-Generated Summaries
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS patient_reports (
+            id TEXT PRIMARY KEY,
+            patient_id TEXT NOT NULL,
+            tenant_id TEXT DEFAULT 'hosp_a',
+            uploaded_by_id TEXT NOT NULL,
+            uploaded_by_role TEXT NOT NULL,
+            report_type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            file_path TEXT,
+            raw_text TEXT,
+            ai_summary TEXT NOT NULL,
+            keywords TEXT,
+            fhir_json TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 12. PSID-03: Time-Limited, Report-Scoped Patient Consents
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS consents (
+            id TEXT PRIMARY KEY,
+            patient_id TEXT NOT NULL,
+            grantee_id TEXT NOT NULL,
+            grantee_role TEXT DEFAULT 'DOCTOR',
+            report_ids_json TEXT NOT NULL,
+            purpose TEXT DEFAULT 'Clinical Consultation',
+            status TEXT NOT NULL DEFAULT 'ACTIVE',
+            expires_at TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            revoked_at TEXT
+        )
+    """)
+
+    # 13. PSID-03: FTS5 Full-Text Search Index over Report Summaries
+    cursor.execute("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS reports_fts USING fts5(
+            report_id UNINDEXED,
+            patient_id UNINDEXED,
+            title,
+            ai_summary,
+            keywords
+        )
+    """)
+
+    # 14. PSID-02: Digitized Prescriptions, Provenance & Verification Queue
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS prescriptions (
+            id TEXT PRIMARY KEY,
+            patient_id TEXT NOT NULL,
+            doctor_id TEXT,
+            patient_age INTEGER DEFAULT 35,
+            patient_weight_kg REAL,
+            patient_allergies_json TEXT DEFAULT '[]',
+            current_meds_json TEXT DEFAULT '[]',
+            image_path TEXT,
+            raw_extraction_json TEXT,
+            extracted_items_json TEXT NOT NULL,
+            resolved_items_json TEXT DEFAULT '[]',
+            safety_flags_json TEXT NOT NULL,
+            interaction_status TEXT DEFAULT 'NO_KNOWN_INTERACTION_IN_CHECKED_DATABASE',
+            kb_version TEXT DEFAULT 'kb-2026.1',
+            fhir_bundle_json TEXT,
+            min_confidence REAL DEFAULT 1.0,
+            status TEXT NOT NULL DEFAULT 'REVIEW_READY',
+            pharmacist_notes TEXT,
+            verified_by TEXT,
+            verified_role TEXT,
+            verified_at TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 14b. SafeRx Universal Medicine Knowledge Base (Master + Controlled Contributions)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS medicine_brands (
+            id TEXT PRIMARY KEY,
+            brand_name TEXT NOT NULL,
+            generic_name TEXT NOT NULL,
+            strength TEXT NOT NULL,
+            strength_mg REAL DEFAULT 0.0,
+            formulation TEXT NOT NULL DEFAULT 'Tablet',
+            route TEXT NOT NULL DEFAULT 'oral',
+            manufacturer TEXT DEFAULT 'Verified Manufacturer',
+            source TEXT DEFAULT 'Approved Master Catalogue',
+            status TEXT NOT NULL DEFAULT 'VERIFIED',
+            submitted_by TEXT DEFAULT 'SYSTEM',
+            verified_by TEXT DEFAULT 'SYSTEM',
+            kb_version TEXT DEFAULT 'kb-2026.1',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS medicine_interactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            drug_a TEXT NOT NULL,
+            drug_b TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            kb_version TEXT DEFAULT 'kb-2026.1'
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dosage_rules (
+            generic_name TEXT PRIMARY KEY,
+            formulation TEXT DEFAULT 'Tablet',
+            route TEXT DEFAULT 'oral',
+            max_daily_mg_adult REAL NOT NULL,
+            max_daily_mg_per_kg REAL NOT NULL,
+            pediatric_allowed INTEGER DEFAULT 1,
+            renal_caution TEXT DEFAULT '',
+            kb_version TEXT DEFAULT 'kb-2026.1'
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS medicine_change_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            medicine_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            actor_role TEXT NOT NULL,
+            notes TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 15. PSID-01: Doctor OPD Live State (Availability, Avg Consult Duration, Delay)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS doctor_opd_state (
+            doctor_id TEXT PRIMARY KEY,
+            department TEXT NOT NULL,
+            avg_consult_mins REAL DEFAULT 10.0,
+            delay_mins INTEGER DEFAULT 0,
+            available INTEGER DEFAULT 1,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 16. PSID-01: Smart OPD Queue Tokens
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS opd_tokens (
+            id TEXT PRIMARY KEY,
+            token_number TEXT NOT NULL,
+            patient_id TEXT NOT NULL,
+            patient_name TEXT NOT NULL,
+            patient_phone TEXT,
+            doctor_id TEXT NOT NULL,
+            department TEXT NOT NULL,
+            visit_type TEXT NOT NULL DEFAULT 'WALK_IN',
+            scheduled_time TEXT,
+            status TEXT NOT NULL DEFAULT 'WAITING',
+            predicted_wait_mins INTEGER DEFAULT 0,
+            reassigned_from_doctor_id TEXT,
+            check_in_time TEXT NOT NULL,
+            started_at TEXT,
+            completed_at TEXT
+        )
+    """)
+
+    # 17. PSID-01: Continuous ETL Records (Mode A HMS Ingestion + Completed Visits)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS opd_etl_records (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT DEFAULT 'hosp_a',
+            source_mode TEXT NOT NULL DEFAULT 'HMS_SIMULATION',
+            doctor_id TEXT NOT NULL,
+            department TEXT NOT NULL,
+            service_type TEXT NOT NULL DEFAULT 'CONSULTATION',
+            visit_type TEXT NOT NULL DEFAULT 'WALK_IN',
+            arrival_time TEXT NOT NULL,
+            service_start TEXT NOT NULL,
+            service_end TEXT NOT NULL,
+            actual_wait_mins REAL NOT NULL,
+            actual_consult_mins REAL NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 18. PSID-01: Model Version & Validation Registry (ML Stub Ready for Swap)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS opd_model_versions (
+            version TEXT PRIMARY KEY,
+            model_type TEXT NOT NULL,
+            training_rows INTEGER NOT NULL,
+            val_rmse_mins REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ACTIVE',
+            notes TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
 
     conn.commit()
 

@@ -81,6 +81,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+import database as _db_init
+_db_init.init_db()
+
+from routers.auth_router import router as auth_router
+from routers.records_router import router as records_router
+from routers.rx_router import router as rx_router
+from routers.opd_router import router as opd_router
+
+app.include_router(auth_router)
+app.include_router(records_router)
+app.include_router(rx_router)
+app.include_router(opd_router)
+
 UPLOAD_FOLDER = 'uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs('data', exist_ok=True)
