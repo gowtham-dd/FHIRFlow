@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fhirflow"
 version = "0.1.0"
-description = "Healthcare Claims Multi-Agent System powered by Google Gemini (incl. Gemini Live voice), LangGraph, Pinecone, and FHIR"
+description = "FHIRFlow 2.0: plug-in Clinical Visit OS (smart OPD queue, SafeRx prescription safety, consent-based record exchange) powered by Google Gemini, LangGraph and FHIR R4"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
