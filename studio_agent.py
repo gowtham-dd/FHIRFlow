@@ -285,7 +285,6 @@ async def _call_tool(tool: Tool, args: Dict[str, Any], role: str, ctx: Dict[str,
     if tool.name == "ask_care_navigator":
         args.setdefault("cash_threshold", ctx.get("cash_threshold", 100000))
 
-    url = API_BASE + path
     # Mint a short-lived server-signed JWT for the caller's role so protected CRUD routes succeed.
     sub_id = {
         "ADMIN": "admin001",
@@ -298,12 +297,14 @@ async def _call_tool(tool: Tool, args: Dict[str, Any], role: str, ctx: Dict[str,
     headers = {"Authorization": f"Bearer {jwt_token}"}
 
     try:
-        async with httpx.AsyncClient(timeout=90, headers=headers) as client:
+        import app as _app_mod
+        transport = httpx.ASGITransport(app=_app_mod.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://fhirflow.local", timeout=30.0, headers=headers) as client:
             if tool.method == "GET":
                 params = {k: v for k, v in args.items() if k in tool.query_args and v not in (None, "")}
-                r = await client.get(url, params=params)
+                r = await client.get(path, params=params)
             else:
-                r = await client.post(url, json={**tool.fixed, **args})
+                r = await client.post(path, json={**tool.fixed, **args})
         try:
             data = r.json()
         except Exception:
@@ -504,8 +505,21 @@ async def execute_code_mode(command: str, role: str = "ADMIN", ctx: Optional[Dic
         else:
             q_match = re.search(r"(dolo|paracetamol|aspirin|metformin|warfarin|atorva|telma)", low)
             planned.append(("search_medicines_kb", {"q": q_match.group(1).title() if q_match else ""}))
-    if "capacity" in low or "bed" in low:
+    if "capacity" in low or "bed" in low or "briefing" in low:
         planned.append(("get_hospital_capacity", {}))
+    if "ot" in low or "operating" in low:
+        planned.append(("list_ot_requests", {}))
+    if "claim" in low or "ticket" in low or "briefing" in low:
+        planned.append(("get_dashboard_stats", {}))
+        planned.append(("list_claims", {}))
+    if "doctor" in low:
+        planned.append(("list_doctors", {}))
+    if "patient" in low:
+        planned.append(("list_patients", {}))
+    if "surger" in low:
+        planned.append(("list_surgeries", {}))
+    if "event" in low:
+        planned.append(("list_hospital_events", {"limit": 15}))
     if "audit" in low:
         planned.append(("get_audit_trail", {"limit": 15}))
 
@@ -522,16 +536,25 @@ async def execute_code_mode(command: str, role: str = "ADMIN", ctx: Optional[Dic
         summary = " | ".join(f"`{s['tool']}`: {_summarise(s['result'].get('data', s['result'].get('error')))}" for s in steps)
         return {"ok": True, "mode": "CODE_DISPATCH", "steps": steps, "reply": summary or "Executed."}
 
-    # 3. Complex natural-language execution via fast Gemini Studio (thinking_budget=0)
+    # 3. Complex natural-language execution via fast Gemini Studio (15s timeout guard)
     steps_out: List[Dict[str, Any]] = []
     final_msg = ""
-    async for chunk in run_studio(role_up, [], cmd, ctx):
-        if chunk.startswith("data: "):
-            ev = json.loads(chunk[6:].strip())
-            if ev.get("type") == "tool_result":
-                steps_out.append(ev)
-            elif ev.get("type") == "message":
-                final_msg = ev.get("text", "")
-            elif ev.get("type") == "error":
-                return {"ok": False, "mode": "GEMINI_CODE_MODE", "steps": steps_out, "reply": ev.get("message", "Error")}
-    return {"ok": True, "mode": "GEMINI_CODE_MODE", "steps": steps_out, "reply": final_msg or "Completed."}
+    try:
+        async def _run_gemini():
+            nonlocal final_msg
+            async for chunk in run_studio(role_up, [], cmd, ctx):
+                if chunk.startswith("data: "):
+                    ev = json.loads(chunk[6:].strip())
+                    if ev.get("type") == "tool_result":
+                        steps_out.append(ev)
+                    elif ev.get("type") == "message":
+                        final_msg = ev.get("text", "")
+                    elif ev.get("type") == "error":
+                        final_msg = ev.get("message", "Error")
+                        return False
+            return True
+
+        ok_flag = await asyncio.wait_for(_run_gemini(), timeout=15.0)
+        return {"ok": ok_flag, "mode": "GEMINI_CODE_MODE", "steps": steps_out, "reply": final_msg or "Completed."}
+    except asyncio.TimeoutError:
+        return {"ok": False, "mode": "GEMINI_CODE_MODE", "steps": steps_out, "reply": "Gemini timed out after 15s. Try direct Code Mode syntax like `get_opd_queue()` or `list_rx_queue()`."}
