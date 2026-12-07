@@ -203,8 +203,8 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
             llm = ChatGoogleGenerativeAI(
                 model=GEMINI_OCR_MODEL,
                 api_key=api_key,
-                max_retries=1,
-                timeout=25,
+                max_retries=2,
+                timeout=60,
             )
             b64_img = base64.b64encode(image_bytes).decode("ascii")
             mime = state.get("mime_type") or "image/png"
@@ -248,7 +248,12 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
         except (ScannerUnavailable, ValueError):
             raise
         except Exception as exc:
-            raise ScannerUnavailable(f"Prescription scanner error: {exc}") from exc
+            err_lower = str(exc).lower()
+            if "deadline_exceeded" in err_lower or "504" in err_lower or "timeout" in err_lower or "timed out" in err_lower:
+                raise ScannerUnavailable("The prescription scan took too long to complete. Please try again with a clearer or smaller photo.") from exc
+            if "429" in err_lower or "quota" in err_lower or "resource_exhausted" in err_lower:
+                raise ScannerUnavailable("The prescription scanner is temporarily busy. Please wait a moment and try again.") from exc
+            raise ScannerUnavailable("We could not read this prescription photo right now. Please try a clearer, well-lit image.") from exc
     if image_bytes and not api_key:
         raise ScannerUnavailable("Prescription scanner is not configured (GEMINI_API_KEY missing). Enter the items manually.")
 

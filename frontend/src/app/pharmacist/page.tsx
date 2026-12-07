@@ -176,6 +176,9 @@ export default function SafeRxPharmacistPage() {
         current = await loginDemoUser('pharm001', 'demo');
       }
       setUser(current);
+      if (current?.role === 'ADMIN') {
+        setTab('catalogue');
+      }
       await loadAll('');
     };
     init().catch((e) => setMsg(String(e)));
@@ -510,8 +513,8 @@ export default function SafeRxPharmacistPage() {
           <div className="space-y-6">
             {/* Role-specific Input Row */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-              {/* Patient & Pharmacist can upload a handwritten prescription image; Doctor writes prescriptions instead */}
-              {user?.role !== 'DOCTOR' && (
+              {/* Only Patient & Pharmacist can upload a handwritten prescription image; Admin manages catalogue, Doctor writes Rx */}
+              {(user?.role === 'PATIENT' || user?.role === 'PHARMACIST') && (
                 <div className={`${user?.role === 'PATIENT' || previewUrl || scanResult || scanError ? 'lg:col-span-3' : ''} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm`}>
                   <style>{`
                     @keyframes rxScanLine {
@@ -606,7 +609,9 @@ export default function SafeRxPharmacistPage() {
                           <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
                             <div className="flex items-center gap-2 text-sm font-semibold">
                               <AlertTriangle className="h-4 w-4 text-rose-600" />
-                              Image Rejected by Safety Check
+                              {scanError.toLowerCase().includes('guardrail') || scanError.toLowerCase().includes('not a') || scanError.toLowerCase().includes('medical prescription')
+                                ? 'Image Rejected by Safety Check'
+                                : 'Unable to Scan Prescription'}
                             </div>
                             <p className="text-xs leading-relaxed text-rose-800">{scanError}</p>
                             <button
@@ -690,8 +695,8 @@ export default function SafeRxPharmacistPage() {
                 </div>
               )}
 
-              {/* Doctor & Pharmacist Digital Prescription Builder (with + Add Medicine & + New Medicine) */}
-              {user?.role !== 'PATIENT' && (
+              {/* Doctor & Pharmacist Digital Prescription Builder (with + Add Medicine); Admin & Patient do not write Rx */}
+              {(user?.role === 'DOCTOR' || user?.role === 'PHARMACIST') && (
                 <form data-tour="rx-tester" onSubmit={handleMultiRxSubmit} className={`${user?.role === 'DOCTOR' ? 'lg:col-span-3' : 'lg:col-span-2'} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-zinc-900 text-sm">
