@@ -10,9 +10,8 @@ import {
   Clock,
   HeartPulse,
   Pill,
-  ShieldCheck,
+  PlayCircle,
   Stethoscope,
-  TestTube,
   UserRound,
 } from 'lucide-react';
 import { loginDemoUser } from '@/lib/auth';
@@ -32,25 +31,16 @@ const ROLES = [
     href: '/doctor',
     name: 'Doctor',
     who: 'Dr. Sarah Jenkins · Cardiothoracic',
-    desc: 'Surgery readiness, pre-op clearance, consented reports and schedule.',
+    desc: 'Surgery readiness, pre-op clearance, Rx confirmation and schedule.',
     icon: Stethoscope,
     tint: 'bg-sky-50 text-sky-600',
-  },
-  {
-    userId: 'lab001',
-    href: '/lab',
-    name: 'Lab technician',
-    who: 'Central Diagnostics Lab',
-    desc: 'Work the scan queue and upload pre-op & diagnostic reports.',
-    icon: TestTube,
-    tint: 'bg-amber-50 text-amber-600',
   },
   {
     userId: 'pat001',
     href: '/patient',
     name: 'Patient',
     who: 'Aarav Sharma · pat001',
-    desc: 'Your visits, consent controls, OPD token status and voice assistant.',
+    desc: 'Your OPD token status, prescriptions and care voice assistant.',
     icon: UserRound,
     tint: 'bg-rose-50 text-rose-500',
   },
@@ -58,7 +48,7 @@ const ROLES = [
     userId: 'pharm001',
     href: '/pharmacist',
     name: 'Pharmacist (PSID-02)',
-    who: 'Rohan Verma · Rx Safety',
+    who: 'Rohan Verma · SafeRx',
     desc: 'Digitize handwritten Rx, verify low-confidence OCR & drug interactions.',
     icon: Pill,
     tint: 'bg-emerald-50 text-emerald-600',
@@ -71,15 +61,6 @@ const ROLES = [
     desc: 'Booked + walk-in tokens, ML wait prediction & late-doctor rebalancing.',
     icon: Clock,
     tint: 'bg-violet-50 text-violet-600',
-  },
-  {
-    userId: 'pat001',
-    href: '/records',
-    name: 'Record Exchange (PSID-03)',
-    who: 'Consent & Searchable Summaries',
-    desc: 'Time-limited report consent, auto-summary search & FHIR AuditEvents.',
-    icon: ShieldCheck,
-    tint: 'bg-teal-50 text-teal-600',
   },
 ];
 
@@ -118,9 +99,27 @@ export default function LoginPage() {
         <div className="max-w-2xl">
           <h1 className="text-3xl font-semibold tracking-tight text-ink">Sign in to a role workspace</h1>
           <p className="mt-2 text-[15px] text-zinc-500">
-            Selecting a role issues a signed <span className="font-medium text-ink">JWT session token</span> enforced on every FastAPI route, consent check, and audit log.
+            Selecting a role issues a signed <span className="font-medium text-ink">JWT session token</span> enforced on every FastAPI route and audit log.
           </p>
         </div>
+
+        <Link
+          href="/demo"
+          className="mt-6 flex items-center justify-between gap-4 rounded-2xl border border-brand-200 bg-brand-50/70 p-5 transition hover:border-brand-400 hover:bg-brand-50"
+        >
+          <div className="flex items-center gap-3.5">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+              <PlayCircle className="h-6 w-6" />
+            </span>
+            <div>
+              <div className="text-base font-semibold text-ink">Watch Interactive 1-Patient Guided Demo Tour</div>
+              <div className="text-xs text-zinc-600">
+                Follows Aarav Sharma (pat001) end-to-end across OPD Queue (PSID-01), SafeRx (PSID-02), and Admin Code Mode with an animated cursor &amp; live step notes.
+              </div>
+            </div>
+          </div>
+          <ArrowRight className="h-5 w-5 shrink-0 text-brand-600" />
+        </Link>
 
         {error && (
           <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

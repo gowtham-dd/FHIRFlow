@@ -125,7 +125,6 @@ _db_init.init_db()
 
 from auth import require_role
 from routers.auth_router import router as auth_router
-from routers.records_router import router as records_router
 from routers.rx_router import router as rx_router
 from routers.opd_router import router as opd_router
 from routers.clinical_router import router as clinical_router
@@ -133,7 +132,6 @@ from routers.connector_router import ensure_dev_connector_key, router as connect
 from auth import get_current_user, ensure_users_seeded
 
 app.include_router(auth_router)
-app.include_router(records_router)
 app.include_router(rx_router)
 app.include_router(opd_router)
 app.include_router(clinical_router)
@@ -142,7 +140,7 @@ app.include_router(connector_router)
 
 def _seed_fhirflow_demo() -> None:
     """Reference + demo data at startup (never on request paths)."""
-    from services import consent_service, opd_service, patient_registry, rx_safety
+    from services import opd_service, patient_registry, rx_safety
 
     ensure_dev_connector_key()
     opd_service.ensure_opd_doctors_seeded()
@@ -150,7 +148,6 @@ def _seed_fhirflow_demo() -> None:
         return
     ensure_users_seeded()
     patient_registry.seed_demo_patients()
-    consent_service.seed_demo_reports_and_consents()
     rx_safety.seed_demo_prescriptions()
     opd_service.seed_today_demo_queue("hosp_a")
 
@@ -1233,6 +1230,22 @@ async def admin_ai_chat(
 
 # --- AGENTIC STUDIO (consolidated role-aware assistant) ---
 import studio_agent
+
+@app.get("/api/admin/code-mode/map")
+async def admin_code_mode_map(user: dict = Depends(require_role(["ADMIN", "DOCTOR", "PHARMACIST"]))):
+    """Return full CRUD API tool map for Admin Code Mode."""
+    return {"tools": studio_agent.get_code_mode_map(user["role"])}
+
+
+@app.post("/api/admin/code-mode")
+async def admin_code_mode_execute(
+    payload: Dict[str, Any],
+    user: dict = Depends(require_role(["ADMIN", "DOCTOR", "PHARMACIST"])),
+):
+    """Execute any mapped CRUD API or natural-language command in Code Mode."""
+    cmd = str(payload.get("command", ""))
+    return await studio_agent.execute_code_mode(cmd, role=user["role"], ctx=payload.get("context") or {})
+
 
 @app.get("/api/studio/capabilities")
 async def studio_capabilities(role: str = "ADMIN"):

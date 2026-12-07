@@ -1,14 +1,13 @@
 # FHIRFlow 2.0 — Plug-in Clinical Visit OS
 
-FHIRFlow is a plug-in that a hospital adds to the system it already runs (its HMS). It covers one patient's whole OPD visit and links three problem statements:
+FHIRFlow is a plug-in that a hospital adds to the system it already runs (its HMS). It covers one patient's whole OPD visit and links two core problem statements + Admin Code Mode:
 
 | | Problem | What FHIRFlow does |
 |---|---|---|
 | **PSID-01** | Long, unpredictable OPD waits | Daily smart queue, wait time from a trained model on the patient's phone, staff-approved rebalancing when a doctor runs late |
-| **PSID-02** | Illegible, unsafe prescriptions | Gemini reads the prescription; deterministic rules check it against the patient's real allergies, medicines, age and weight; strict doctor → pharmacist sign-off |
-| **PSID-03** | Records stuck in paper files | The doctor asks, the patient approves which reports and for how long; every access is audited; FHIR R4 export |
+| **PSID-02** | Illegible, unsafe prescriptions | Gemini 3.8 Flash reads the prescription; deterministic rules check it against the patient's real allergies, medicines, age and weight; strict doctor → pharmacist sign-off |
 
-**Design rule:** *AI reads and summarizes → deterministic rules decide safety and access → clinicians sign off.*
+**Design rule:** *AI reads and summarizes → deterministic rules decide safety → clinicians sign off.*
 
 Built for **IDEATHON 2026 (GDG on Campus SKASC)**. Full idea, architecture, progress and roadmap: **[IDEATION_DOC.md](IDEATION_DOC.md)**.
 
@@ -19,9 +18,8 @@ Built for **IDEATHON 2026 (GDG on Campus SKASC)**. Full idea, architecture, prog
 ```
 Check-in (reception / HMS / patient) ─► Token + live wait (WhatsApp)
         ─► Doctor starts consult ─► Visit (Encounter) opens
-        ─► Doctor requests records ─► Patient approves on phone
         ─► Doctor prescribes ─► Safety engine (registry allergies, meds, age, weight)
-        ─► Pharmacist verifies ─► Dispensed ─► Patient sees status + access log
+        ─► Pharmacist verifies ─► Dispensed ─► Patient sees status
 ```
 
 All three modules share **one patient registry**, **one visit record**, **one consent gate** and **one tamper-evident audit trail**.

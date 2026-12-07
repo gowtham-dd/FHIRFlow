@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from auth import get_current_user, require_role, tenant_of
 from config import get_db
 from routers.deps import http_errors
-from services import consent_service, encounter_service, modules, opd_service, patient_registry, rx_safety
+from services import encounter_service, modules, opd_service, patient_registry, rx_safety
 
 router = APIRouter(tags=["clinical-spine"])
 STAFF = ["DOCTOR", "RECEPTIONIST", "PHARMACIST", "ADMIN", "LAB_TECH"]
@@ -105,15 +105,12 @@ async def my_prescriptions(user: dict = Depends(require_role(["PATIENT"]))):
 
 @router.get("/api/me/overview")
 async def my_overview(user: dict = Depends(require_role(["PATIENT"]))):
-    """Everything the patient needs on one screen: today's token, pending requests, consents, Rx."""
+    """Everything the patient needs on one screen: today's token and prescriptions."""
     pid = user["sub"]
     return {
         "patient": patient_registry.get_patient(pid),
         "tokens": opd_service.get_patient_tokens(pid),
-        "pending_requests": consent_service.list_requests(patient_id=pid, status="PENDING"),
-        "consents": consent_service.list_consents_for_patient(pid),
         "prescriptions": rx_safety.list_prescriptions(user),
-        "reports": consent_service.search_consented_reports(pid, "PATIENT", "", pid),
     }
 
 
@@ -133,7 +130,7 @@ async def my_encounters(status: Optional[str] = None, user: dict = Depends(requi
 
 @router.get("/api/encounters/{encounter_id}")
 async def encounter_view(encounter_id: str, user: dict = Depends(require_role(["DOCTOR", "ADMIN"]))):
-    """One visit: patient context + token + record access state + visible reports + prescriptions."""
+    """One visit: patient context + token + prescriptions."""
     enc = encounter_service.get_encounter(encounter_id)
     if not enc:
         raise HTTPException(status_code=404, detail="Encounter not found")
@@ -141,15 +138,10 @@ async def encounter_view(encounter_id: str, user: dict = Depends(require_role(["
         encounter_service.assert_doctor_owns(enc, user)
     pid = enc["patient_id"]
     token = opd_service.get_token(enc["token_id"]) if enc["token_id"] else None
-    consents = [c for c in consent_service.list_consents_for_grantee(user["sub"], pid) if c["status"] == "ACTIVE"]
-    pending = consent_service.list_requests(patient_id=pid, requester_id=user["sub"], status="PENDING")
-    reports = consent_service.search_consented_reports(user["sub"], user["role"], "", pid, audit=False)
     return {
         "encounter": enc,
         "patient": patient_registry.get_patient(pid),
         "token": token,
-        "record_access": {"active_consents": consents, "pending_request": pending[0] if pending else None},
-        "reports": reports,
         "prescriptions": rx_safety.list_prescriptions(user, encounter_id=encounter_id),
     }
 

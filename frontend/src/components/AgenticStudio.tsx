@@ -4,8 +4,9 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  ArrowUp, Check, ChevronDown, CircleAlert, Loader2, PenLine, RotateCcw, Sparkles, Square, Wrench,
+  ArrowUp, Check, ChevronDown, CircleAlert, Loader2, PenLine, RotateCcw, Sparkles, Square, Terminal, Wrench,
 } from 'lucide-react';
+import { authFetch, getStoredToken, loginDemoUser } from '@/lib/auth';
 import { StudioRole, StudioStep, StudioTurn, fetchStudioCapabilities, humanizeTool, streamStudio } from '@/lib/studio';
 import { Badge, cx } from './ui';
 
@@ -161,6 +162,7 @@ export default function AgenticStudio({
   });
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [codeMode, setCodeMode] = useState(false);
   const [toolCount, setToolCount] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -202,6 +204,45 @@ export default function AgenticStudio({
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     let changedData = false;
+    if (codeMode) {
+      try {
+        if (!getStoredToken()) {
+          await loginDemoUser(role === 'DOCTOR' ? 'doc001' : role === 'PATIENT' ? 'pat001' : 'admin001', 'demo');
+        }
+        const res = await authFetch('/api/admin/code-mode', {
+          method: 'POST',
+          body: JSON.stringify({ command: message, context }),
+        });
+        const d = await res.json();
+        const mappedSteps: StudioStep[] = (d.steps || []).map((st: { tool?: string; args?: Record<string, unknown>; writes?: boolean; result?: { ok?: boolean; data?: unknown; error?: string }; preview?: string }) => {
+          if (st.writes) changedData = true;
+          const ok = st.result ? !!st.result.ok : true;
+          const previewText = st.preview || (st.result?.data ? JSON.stringify(st.result.data).slice(0, 140) : st.result?.error || 'Done');
+          return {
+            tool: st.tool || 'code_mode',
+            args: st.args || {},
+            writes: !!st.writes,
+            status: ok ? 'ok' : 'error',
+            preview: previewText,
+          };
+        });
+        updateLast((t) => ({
+          ...t,
+          pending: false,
+          steps: mappedSteps,
+          text: d.reply || d.error || 'Executed.',
+        }));
+      } catch {
+        updateLast((t) => ({ ...t, pending: false, error: 'Code Mode execution failed. Ensure FastAPI backend is running on port 5000.' }));
+      } finally {
+        setBusy(false);
+        abortRef.current = null;
+        if (changedData) onDataChanged?.();
+        inputRef.current?.focus();
+      }
+      return;
+    }
+
     try {
       await streamStudio({
         role,
@@ -273,11 +314,25 @@ export default function AgenticStudio({
           <Sparkles className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-ink">Agentic Studio</div>
+          <div className="text-sm font-semibold text-ink">Agentic Studio {codeMode ? '· Code Mode' : ''}</div>
           <div className="text-xs text-zinc-500">
-            Gemini · {toolCount === null ? 'loading tools…' : `${toolCount} hospital tools available to you`}
+            {codeMode
+              ? 'Direct CRUD & Natural Command Execution across OPD, SafeRx, and Hospital Ops'
+              : `Gemini · ${toolCount === null ? 'loading tools…' : `${toolCount} hospital tools available to you`}`}
           </div>
         </div>
+        {role !== 'PATIENT' && (
+          <button
+            type="button"
+            onClick={() => setCodeMode((v) => !v)}
+            className={cx(
+              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition',
+              codeMode ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100',
+            )}
+          >
+            <Terminal className="h-3.5 w-3.5" /> Code Mode {codeMode ? 'ON' : 'OFF'}
+          </button>
+        )}
         {!empty && (
           <button onClick={reset} disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-40">
             <RotateCcw className="h-3.5 w-3.5" /> New chat
