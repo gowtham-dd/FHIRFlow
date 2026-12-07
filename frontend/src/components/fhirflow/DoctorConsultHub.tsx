@@ -155,7 +155,6 @@ function VisitPanel({ encounterId }: { encounterId: string }) {
 
   if (!v) return <Card><p className="text-sm text-zinc-500">{err || 'Loading visit…'}</p></Card>;
   const p = v.patient;
-  const hasAccess = v.record_access.active_consents.length > 0;
   const needsWeight = p.weight_kg == null;
 
   return (
@@ -196,35 +195,6 @@ function VisitPanel({ encounterId }: { encounterId: string }) {
             <div className="mt-1 flex flex-wrap gap-1">{p.current_meds.length ? p.current_meds.map((m) => <Badge key={m} tone="info">{m}</Badge>) : <span className="text-sm text-zinc-500">None recorded</span>}</div>
           </div>
         </div>
-      </Card>
-
-      <Card>
-        <CardHeader icon={Lock} title="Patient records" subtitle={hasAccess ? `Access until ${fmtTime(v.record_access.active_consents[0].expires_at)}` : 'Patient consent needed to open reports'}
-          action={!hasAccess && !v.record_access.pending_request ? (
-            <div className="flex gap-2">
-              <Button size="sm" loading={busy === 'req'} onClick={() => run('req', () => post('/api/consent-requests', { patient_id: p.id, purpose: 'OPD consultation', encounter_id: v.encounter.id, duration_hours: 24 }))}>Request access</Button>
-              <Button size="sm" variant="danger" icon={Siren} onClick={() => {
-                const reason = window.prompt('Emergency access (1 hour, audited, patient is notified). Clinical reason:');
-                if (reason) run('em', () => post('/api/consents/emergency', { patient_id: p.id, reason }));
-              }}>Emergency</Button>
-            </div>
-          ) : undefined} />
-        {v.record_access.pending_request && !hasAccess && (
-          <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Waiting for {p.first_name} to approve on their phone…</p>
-        )}
-        {v.reports.length === 0 ? <EmptyState icon={FileText} title={hasAccess ? 'No reports shared' : 'No reports visible yet'} /> : (
-          <ul className="divide-y divide-zinc-100">
-            {v.reports.map((r) => (
-              <li key={r.id} className="flex items-start justify-between gap-3 py-3">
-                <div>
-                  <div className="text-sm font-medium text-ink">{r.title} <span className="text-xs text-zinc-400">{r.report_type} · {fmtTime(r.created_at)}</span></div>
-                  <p className="text-sm text-zinc-600">{r.ai_summary}</p>
-                </div>
-                {r.has_file && <Button size="sm" variant="secondary" icon={Eye} onClick={() => openReportFile(r.id).catch((e) => setErr(e.message))}>Original</Button>}
-              </li>
-            ))}
-          </ul>
-        )}
       </Card>
 
       <Card>

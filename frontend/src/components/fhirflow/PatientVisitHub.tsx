@@ -14,10 +14,7 @@ import {
 interface Overview {
   patient: RegistryPatient;
   tokens: MyToken[];
-  pending_requests: AccessRequest[];
-  consents: Consent[];
   prescriptions: Prescription[];
-  reports: ReportSummary[];
 }
 
 const RX_PATIENT_TEXT: Record<string, string> = {
@@ -29,12 +26,10 @@ const RX_PATIENT_TEXT: Record<string, string> = {
   REJECTED: 'Needs changes — hospital will contact you',
 };
 
-/** Everything a patient needs for today's visit: live token, access requests, who can see records, Rx. */
+/** Everything a patient needs for today's visit: live token & SafeRx prescriptions. */
 export default function PatientVisitHub() {
   const [ov, setOv] = useState<Overview | null>(null);
-  const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -45,85 +40,24 @@ export default function PatientVisitHub() {
     }
   };
   usePolling(load, 5000);
-  usePolling(async () => {
-    const r = await api<{ audit_events: AuditEvent[] }>('/api/records/audit?limit=40').catch(() => null);
-    if (r) setAudit(r.audit_events);
-  }, 10000);
-
-  const act = async (key: string, fn: () => Promise<unknown>) => {
-    setBusy(key);
-    try {
-      await fn();
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
 
   if (!ov) {
     return <Card>{error ? <p className="text-sm text-rose-600">{error}</p> : <p className="text-sm text-zinc-500">Loading your visit…</p>}</Card>;
   }
 
-  const active = ov.consents.filter((c) => c.status === 'ACTIVE');
   return (
     <div className="space-y-6">
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">{error}</div>}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <TokenCard tokens={ov.tokens} onBooked={load} />
-        <Card>
-          <CardHeader icon={ShieldAlert} title="Requests to see your records"
-            subtitle="Nobody can open your reports unless you say yes" />
-          {ov.pending_requests.length === 0 ? (
-            <EmptyState icon={CheckCircle2} title="No pending requests" />
-          ) : (
-            <div className="space-y-3">
-              {ov.pending_requests.map((r) => (
-                <RequestCard key={r.id} req={r} reports={ov.reports} busy={busy}
-                  onDecide={(decision, ids, hours) => act(r.id, () => post(`/api/consent-requests/${r.id}/decide`,
-                    { decision, report_ids: ids, duration_hours: hours }))} />
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader icon={Lock} title="Who can see my records now" subtitle="Access ends automatically; revoke any time" />
-          {active.length === 0 ? (
-            <EmptyState icon={Lock} title="Only you can see your records" />
-          ) : (
-            <ul className="divide-y divide-zinc-100">
-              {active.map((c) => (
-                <li key={c.id} className="flex items-center justify-between gap-3 py-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-sm font-medium text-ink">
-                      {c.grantee_name}
-                      {c.consent_type === 'EMERGENCY' && <Badge tone="danger">Emergency</Badge>}
-                    </div>
-                    <div className="text-xs text-zinc-500">
-                      {c.report_ids.includes('*') ? 'All reports' : `${c.report_ids.length} report(s)`} · until {fmtTime(c.expires_at)}
-                      {c.reason ? ` · ${c.reason}` : ''}
-                    </div>
-                  </div>
-                  <Button size="sm" variant="danger" icon={XCircle} loading={busy === c.id}
-                    onClick={() => act(c.id, () => post(`/api/consents/${c.id}/revoke`))}>Revoke</Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
+        <TokenCard tokens={ov.tokens || []} onBooked={load} />
         <Card>
           <CardHeader icon={Pill} title="My prescriptions" subtitle="Safety-checked by the pharmacist before you collect" />
-          {ov.prescriptions.length === 0 ? (
+          {(ov.prescriptions || []).length === 0 ? (
             <EmptyState icon={Pill} title="No prescriptions yet" />
           ) : (
             <ul className="space-y-3">
-              {ov.prescriptions.slice(0, 5).map((rx) => (
+              {(ov.prescriptions || []).slice(0, 5).map((rx) => (
                 <li key={rx.id} className="rounded-xl border border-zinc-200 p-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <span className="text-xs font-mono text-zinc-500">{rx.id} · {fmtTime(rx.created_at)}</span>
@@ -132,45 +66,6 @@ export default function PatientVisitHub() {
                     </Badge>
                   </div>
                   {rx.items.map((it, i) => <div key={i} className="text-sm text-ink">{rxLine(it)}</div>)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader icon={FileText} title="My reports" subtitle="AI summaries; open the original document" />
-          {ov.reports.length === 0 ? <EmptyState icon={FileText} title="No reports yet" /> : (
-            <ul className="divide-y divide-zinc-100">
-              {ov.reports.map((r) => (
-                <li key={r.id} className="py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-sm font-medium text-ink">{r.title} <span className="text-xs text-zinc-400">{r.report_type}</span></div>
-                    {r.has_file && (
-                      <Button size="sm" variant="secondary" icon={Eye} onClick={() => openReportFile(r.id).catch((e) => setError(e.message))}>Open</Button>
-                    )}
-                  </div>
-                  <p className="text-xs text-zinc-500">{r.ai_summary}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader icon={Eye} title="Access log" subtitle="Every view, search, grant and denial on your record" />
-          {audit.length === 0 ? <EmptyState icon={Eye} title="No activity yet" /> : (
-            <ul className="max-h-80 space-y-2 overflow-auto pr-1">
-              {audit.map((e) => (
-                <li key={e.id} className="flex items-start gap-2 text-sm">
-                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${e.status === 'DENIED' || e.status === 'NO_ACCESS' ? 'bg-rose-500' : e.status === 'BREAK_GLASS' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                  <span className="text-ink">
-                    <b>{e.agent_id === ov.patient.id ? 'You' : e.agent_id}</b> {AUDIT_LABEL[e.action] || e.action.toLowerCase().replace(/_/g, ' ')}
-                    {e.status === 'DENIED' && <b className="text-rose-600"> — blocked</b>}
-                    <span className="block text-xs text-zinc-400">{fmtTime(e.timestamp)} · {e.target_resource}</span>
-                  </span>
                 </li>
               ))}
             </ul>

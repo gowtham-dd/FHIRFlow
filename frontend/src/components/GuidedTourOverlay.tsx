@@ -123,8 +123,9 @@ export default function GuidedTourOverlay() {
 
   const step = PRODUCT_TOUR_STEPS[stepIdx];
 
-  // Ensure we are on the step's route and locate the real DOM target
+  // Ensure we are on the step's route and locate the real DOM target ONLY after it mounts
   useEffect(() => {
+    setTargetRect(null);
     if (!active || !step) return;
     if (pathname !== step.route) {
       loginDemoUser(step.userId, 'demo')
@@ -133,34 +134,77 @@ export default function GuidedTourOverlay() {
       return;
     }
 
+    let cancelled = false;
+    let obs: MutationObserver | null = null;
+    let rObs: ResizeObserver | null = null;
+
     const locate = () => {
+      if (cancelled) return false;
       const selectors = step.selector.split(',').map((s) => s.trim());
       let el: Element | null = null;
       for (const sel of selectors) {
-        el = document.querySelector(sel);
-        if (el) break;
+        const candidate = document.querySelector(sel);
+        if (candidate) {
+          const r = candidate.getBoundingClientRect();
+          if (r.width > 20 && r.height > 20) {
+            el = candidate;
+            break;
+          }
+        }
       }
-      if (!el) {
-        setTargetRect(null);
-        return;
-      }
+      if (!el) return false;
+
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+
       setTargetRect({
         top: Math.max(8, rect.top),
         left: Math.max(8, rect.left),
         width: Math.min(window.innerWidth - 16, rect.width),
         height: Math.min(window.innerHeight - 16, rect.height),
       });
+
+      if (!rObs) {
+        rObs = new ResizeObserver(() => {
+          const r2 = el!.getBoundingClientRect();
+          if (r2.width > 0 && r2.height > 0) {
+            setTargetRect({
+              top: Math.max(8, r2.top),
+              left: Math.max(8, r2.left),
+              width: Math.min(window.innerWidth - 16, r2.width),
+              height: Math.min(window.innerHeight - 16, r2.height),
+            });
+          }
+        });
+        rObs.observe(el);
+      }
+      return true;
     };
 
-    const t1 = setTimeout(locate, 350);
-    const t2 = setTimeout(locate, 950);
+    const t1 = setTimeout(() => {
+      if (!locate()) {
+        obs = new MutationObserver(() => {
+          if (locate()) {
+            obs?.disconnect();
+          }
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+      }
+    }, 450);
+
+    const t2 = setTimeout(locate, 1100);
     window.addEventListener('resize', locate);
+    window.addEventListener('scroll', locate, true);
+
     return () => {
+      cancelled = true;
       clearTimeout(t1);
       clearTimeout(t2);
+      obs?.disconnect();
+      rObs?.disconnect();
       window.removeEventListener('resize', locate);
+      window.removeEventListener('scroll', locate, true);
     };
   }, [active, step, pathname, router]);
 
@@ -201,13 +245,14 @@ export default function GuidedTourOverlay() {
 
   if (!active || !step) return null;
 
+  const showSpotlight = pathname === step.route && targetRect !== null;
   const cursorX = targetRect ? targetRect.left + Math.min(targetRect.width * 0.5, 160) : 220;
   const cursorY = targetRect ? targetRect.top + Math.min(targetRect.height * 0.35, 90) : 180;
 
   return (
     <>
-      {/* Spotlight Highlight Ring around the real UI element */}
-      {targetRect && (
+      {/* Spotlight Highlight Ring around the real UI element (only after screen renders) */}
+      {showSpotlight && (
         <div
           className="pointer-events-none fixed z-[90] rounded-2xl border-2 border-brand-500 ring-4 ring-brand-400/35 transition-all duration-500"
           style={{
@@ -220,20 +265,22 @@ export default function GuidedTourOverlay() {
       )}
 
       {/* Animated Claude-in-Chrome Style Virtual Cursor */}
-      <div
-        className="pointer-events-none fixed z-[95] transition-all duration-700 ease-out"
-        style={{ transform: `translate(${cursorX}px, ${cursorY}px)` }}
-      >
-        <div className="relative flex items-center gap-1.5">
-          <span className="absolute -left-2 -top-2 h-9 w-9 animate-ping rounded-full bg-brand-400/40" />
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg ring-4 ring-white">
-            <MousePointer2 className="h-4 w-4" />
-          </span>
-          <span className="rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow">
-            {step.route}
-          </span>
+      {showSpotlight && (
+        <div
+          className="pointer-events-none fixed z-[95] transition-all duration-700 ease-out"
+          style={{ transform: `translate(${cursorX}px, ${cursorY}px)` }}
+        >
+          <div className="relative flex items-center gap-1.5">
+            <span className="absolute -left-2 -top-2 h-9 w-9 animate-ping rounded-full bg-brand-400/40" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg ring-4 ring-white">
+              <MousePointer2 className="h-4 w-4" />
+            </span>
+            <span className="rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow">
+              {step.route}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Floating Tour Coach Card */}
       <div className="fixed bottom-5 right-5 z-[100] w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl">
@@ -291,3 +338,4 @@ export default function GuidedTourOverlay() {
     </>
   );
 }
+
