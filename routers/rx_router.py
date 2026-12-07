@@ -107,9 +107,11 @@ async def upload_rx_image(
     extra_current_meds: str = Form(""),
     notes_text: str = Form(""),
     file: UploadFile = File(...),
-    user: dict = Depends(require_role(["DOCTOR", "PHARMACIST"])),
+    user: dict = Depends(require_role(["DOCTOR", "PHARMACIST", "PATIENT"])),
 ):
-    prescriber = _resolve_prescriber(user, prescriber_id, encounter_id or None, patient_id)
+    effective_patient = user["sub"] if user["role"] == "PATIENT" else patient_id
+    effective_prescriber = prescriber_id or ("doc001" if user["role"] == "PATIENT" else None)
+    prescriber = _resolve_prescriber(user, effective_prescriber, encounter_id or None, effective_patient)
     raw_bytes = await file.read()
     if len(raw_bytes) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File larger than 15 MB")
@@ -117,7 +119,7 @@ async def upload_rx_image(
     try:
         with http_errors():
             return rx_safety.run_saferx_pipeline(
-                patient_id=patient_id, prescriber_id=prescriber, tenant_id=tenant_of(user), uploaded_by=user["sub"],
+                patient_id=effective_patient, prescriber_id=prescriber, tenant_id=tenant_of(user), uploaded_by=user["sub"],
                 encounter_id=encounter_id or None, weight_override_kg=weight_kg,
                 extra_allergies=split(extra_allergies), extra_current_meds=split(extra_current_meds),
                 image_bytes=raw_bytes, mime_type=file.content_type or "image/png", image_path=file.filename,

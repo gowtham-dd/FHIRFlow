@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, Clock, Eye, FileText, Lock, Pill, ShieldAlert, ShieldCheck, Ticket, XCircle,
+  AlertTriangle, CheckCircle2, Clock, Eye, FileText, Lock, Pill, ShieldAlert, ShieldCheck, Ticket, Upload, XCircle,
 } from 'lucide-react';
+import { authFetch } from '@/lib/auth';
 import { usePolling } from '@/lib/usePolling';
 import { Badge, Button, Card, CardHeader, EmptyState, StatusBadge, inputClass } from '@/components/ui';
 import {
@@ -26,10 +27,14 @@ const RX_PATIENT_TEXT: Record<string, string> = {
   REJECTED: 'Needs changes — hospital will contact you',
 };
 
-/** Everything a patient needs for today's visit: live token & SafeRx prescriptions. */
+/** Everything a patient needs for today's visit: live token, Rx upload & SafeRx prescriptions. */
 export default function PatientVisitHub() {
   const [ov, setOv] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rxFile, setRxFile] = useState<File | null>(null);
+  const [prescriberId, setPrescriberId] = useState('doc001');
+  const [uploadingRx, setUploadingRx] = useState(false);
+  const [uploadResult, setUploadResult] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -41,6 +46,29 @@ export default function PatientVisitHub() {
   };
   usePolling(load, 5000);
 
+  const handlePatientRxUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rxFile || !ov) return;
+    setUploadingRx(true);
+    setUploadResult(null);
+    try {
+      const fd = new FormData();
+      fd.append('patient_id', ov.patient.id);
+      fd.append('prescriber_id', prescriberId);
+      fd.append('file', rxFile);
+      const res = await authFetch('/api/prescriptions/upload', { method: 'POST', body: fd });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Upload failed');
+      setUploadResult(`Uploaded ${d.id}: ${RX_PATIENT_TEXT[d.status] || d.status} (${(d.safety_flags || []).length} safety note(s)).`);
+      setRxFile(null);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUploadingRx(false);
+    }
+  };
+
   if (!ov) {
     return <Card>{error ? <p className="text-sm text-rose-600">{error}</p> : <p className="text-sm text-zinc-500">Loading your visit…</p>}</Card>;
   }
@@ -51,27 +79,58 @@ export default function PatientVisitHub() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <TokenCard tokens={ov.tokens || []} onBooked={load} />
-        <Card>
-          <CardHeader icon={Pill} title="My prescriptions" subtitle="Safety-checked by the pharmacist before you collect" />
-          {(ov.prescriptions || []).length === 0 ? (
-            <EmptyState icon={Pill} title="No prescriptions yet" />
-          ) : (
-            <ul className="space-y-3">
-              {(ov.prescriptions || []).slice(0, 5).map((rx) => (
-                <li key={rx.id} className="rounded-xl border border-zinc-200 p-3">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-xs font-mono text-zinc-500">{rx.id} · {fmtTime(rx.created_at)}</span>
-                    <Badge tone={rx.status === 'REJECTED' ? 'danger' : ['PHARMACIST_VERIFIED', 'DISPENSED'].includes(rx.status) ? 'success' : 'warning'}>
-                      {RX_PATIENT_TEXT[rx.status] || rx.status}
-                    </Badge>
-                  </div>
-                  {rx.items.map((it, i) => <div key={i} className="text-sm text-ink">{rxLine(it)}</div>)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <div data-tour="patient-rx-upload">
+          <Card>
+            <CardHeader icon={Upload} title="Upload my prescription (SafeRx)" subtitle="Scan a handwritten Rx — checked against your allergies, meds & weight" />
+            <form onSubmit={handlePatientRxUpload} className="space-y-3">
+              <div>
+                <label className="text-xs font-medium text-zinc-600">Prescribing Doctor</label>
+                <select value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} className={inputClass}>
+                  <option value="doc001">Dr. Sarah Jenkins (doc001)</option>
+                  <option value="doc002">Dr. Michael Chang (doc002)</option>
+                  <option value="doc005">Dr. Arjun Rao (doc005)</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-zinc-600">Prescription Photo / Scan</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => setRxFile(e.target.files?.[0] || null)}
+                  className="mt-1 block w-full text-xs text-zinc-600"
+                />
+              </div>
+              <Button type="submit" icon={Upload} loading={uploadingRx} disabled={!rxFile}>
+                Upload &amp; Check Safety
+              </Button>
+              {uploadResult && (
+                <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{uploadResult}</div>
+              )}
+            </form>
+          </Card>
+        </div>
       </div>
+
+      <Card>
+        <CardHeader icon={Pill} title="My prescriptions" subtitle="Safety-checked by the pharmacist before you collect" />
+        {(ov.prescriptions || []).length === 0 ? (
+          <EmptyState icon={Pill} title="No prescriptions yet" />
+        ) : (
+          <ul className="space-y-3">
+            {(ov.prescriptions || []).slice(0, 5).map((rx) => (
+              <li key={rx.id} className="rounded-xl border border-zinc-200 p-3">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono text-zinc-500">{rx.id} · {fmtTime(rx.created_at)}</span>
+                  <Badge tone={rx.status === 'REJECTED' ? 'danger' : ['PHARMACIST_VERIFIED', 'DISPENSED'].includes(rx.status) ? 'success' : 'warning'}>
+                    {RX_PATIENT_TEXT[rx.status] || rx.status}
+                  </Badge>
+                </div>
+                {rx.items.map((it, i) => <div key={i} className="text-sm text-ink">{rxLine(it)}</div>)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </div>
   );
 }
