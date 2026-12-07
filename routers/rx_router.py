@@ -113,16 +113,21 @@ async def upload_rx_image(
     effective_prescriber = prescriber_id or ("doc001" if user["role"] == "PATIENT" else None)
     prescriber = _resolve_prescriber(user, effective_prescriber, encounter_id or None, effective_patient)
     raw_bytes = await file.read()
+    mime = (file.content_type or "image/png").lower()
+    if not mime.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Unsupported file type. Please upload a JPG, PNG, or WEBP prescription image.")
     if len(raw_bytes) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File larger than 15 MB")
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
     try:
+        import asyncio
         with http_errors():
-            return rx_safety.run_saferx_pipeline(
+            return await asyncio.to_thread(
+                rx_safety.run_saferx_pipeline,
                 patient_id=effective_patient, prescriber_id=prescriber, tenant_id=tenant_of(user), uploaded_by=user["sub"],
                 encounter_id=encounter_id or None, weight_override_kg=weight_kg,
                 extra_allergies=split(extra_allergies), extra_current_meds=split(extra_current_meds),
-                image_bytes=raw_bytes, mime_type=file.content_type or "image/png", image_path=file.filename,
+                image_bytes=raw_bytes, mime_type=mime, image_path=file.filename,
                 notes_text=notes_text,
             )
     except rx_safety.ScannerUnavailable as exc:

@@ -85,9 +85,27 @@ export default function SafeRxPharmacistPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [selectedFhir, setSelectedFhir] = useState<RxQueueItem | null>(null);
 
-  // Image upload state (Gemini 3.8 Flash multimodal)
+  // Image upload & scanning state
   const [rxFile, setRxFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [scanResult, setScanResult] = useState<RxQueueItem | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const handleFileSelect = (file: File | null) => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setRxFile(file);
+    setPreviewUrl(file ? URL.createObjectURL(file) : null);
+    setScanResult(null);
+    setScanError(null);
+    setMsg(null);
+  };
 
   // Structured / Preset tester
   const [drugName, setDrugName] = useState('Dolo');
@@ -163,6 +181,9 @@ export default function SafeRxPharmacistPage() {
     e.preventDefault();
     if (!rxFile) return;
     setUploading(true);
+    setScanError(null);
+    setScanResult(null);
+    setMsg(null);
     try {
       const fd = new FormData();
       fd.append('patient_id', patientId);
@@ -173,11 +194,14 @@ export default function SafeRxPharmacistPage() {
       const res = await authFetch('/api/prescriptions/upload', { method: 'POST', body: fd });
       const d = await res.json();
       if (res.ok) {
-        setMsg(`Gemini extracted ${d.id}: ${d.status} (min conf ${Math.round(d.min_confidence * 100)}%)`);
+        setScanResult(d);
+        setMsg(`Prescription ${d.id} scanned and checked for safety.`);
         await loadAll();
       } else {
-        setMsg(d.detail || 'Upload failed');
+        setScanError(d.detail || 'Upload failed');
       }
+    } catch {
+      setScanError('Could not reach the prescription scanner. Please try again.');
     } finally {
       setUploading(false);
     }
@@ -466,48 +490,182 @@ export default function SafeRxPharmacistPage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
               {/* Patient & Pharmacist can upload a handwritten prescription image; Doctor writes prescriptions instead */}
               {user?.role !== 'DOCTOR' && (
-                <form onSubmit={handleImageUpload} className={`${user?.role === 'PATIENT' ? 'lg:col-span-3' : ''} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3`}>
-                  <div className="flex items-center gap-2 font-semibold text-zinc-900">
-                    <Upload className="h-4 w-4 text-emerald-600" /> Upload Handwritten Prescription Photo
+                <div className={`${user?.role === 'PATIENT' || previewUrl || scanResult || scanError ? 'lg:col-span-3' : ''} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm`}>
+                  <style>{`
+                    @keyframes rxScanLine {
+                      0% { top: 4%; opacity: 0.9; }
+                      50% { top: 92%; opacity: 1; }
+                      100% { top: 4%; opacity: 0.9; }
+                    }
+                  `}</style>
+                  <div className={`grid grid-cols-1 gap-6 ${user?.role === 'PATIENT' || previewUrl || scanResult || scanError ? 'lg:grid-cols-2' : ''}`}>
+                    {/* Left half: Upload form + live scanning preview */}
+                    <form onSubmit={handleImageUpload} className="space-y-3">
+                      <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                        <Upload className="h-4 w-4 text-emerald-600" /> Upload Handwritten Prescription Photo
+                      </div>
+                      <p className="text-xs text-zinc-500">
+                        Upload a clear photo of your prescription. Non-prescription photos are automatically blocked, and medicines &amp; food timings are checked for safety.
+                      </p>
+                      {user?.role !== 'PATIENT' && (
+                        <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded-lg border px-2 py-1.5 text-xs" aria-label="Patient">
+                          {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
+                        </select>
+                      )}
+                      {(user?.role === 'PHARMACIST' || user?.role === 'PATIENT') && (
+                        <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescribing Doctor ID (e.g. doc001)" className="w-full rounded-lg border px-2 py-1.5 text-xs" />
+                      )}
+                      <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 px-4 py-4 text-center transition hover:border-emerald-500 hover:bg-emerald-50">
+                        <Upload className="h-5 w-5 text-emerald-600" />
+                        <span className="text-xs font-semibold text-zinc-800">
+                          {rxFile ? `Selected: ${rxFile.name}` : 'Click to Choose Prescription Photo (JPG / PNG)'}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">Reads medicines, strengths &amp; Before/After Food ticks</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleFileSelect(e.target.files?.[0] || null)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      {previewUrl && (
+                        <div className="relative overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950/5">
+                          <img
+                            src={previewUrl}
+                            alt="Uploaded prescription preview"
+                            className={`max-h-72 w-full object-contain transition ${uploading ? 'brightness-90' : ''}`}
+                          />
+                          {uploading && (
+                            <div className="pointer-events-none absolute inset-0 bg-emerald-950/20">
+                              <div
+                                className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_14px_3px_rgba(52,211,153,0.85)]"
+                                style={{ animation: 'rxScanLine 2s ease-in-out infinite' }}
+                              />
+                              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-zinc-900/85 px-3 py-1 text-[11px] font-medium text-emerald-300 shadow">
+                                Scanning prescription &amp; checking safety...
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={uploading}
+                        onClick={(e) => {
+                          if (!rxFile) {
+                            e.preventDefault();
+                            setMsg('Please choose a prescription photo first.');
+                          }
+                        }}
+                        className="w-full rounded-lg bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {uploading ? 'Scanning Prescription...' : 'Upload & Check Safety'}
+                      </button>
+                    </form>
+
+                    {/* Right half: Live scan progress, guardrail rejection, or readable extracted result */}
+                    {(user?.role === 'PATIENT' || previewUrl || scanResult || scanError) && (
+                      <div className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+                        {uploading ? (
+                          <div className="space-y-3 py-4">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
+                              <span className="inline-block h-2.5 w-2.5 animate-ping rounded-full bg-emerald-500" />
+                              Reading your prescription...
+                            </div>
+                            <div className="space-y-2 text-xs text-zinc-600">
+                              <div className="rounded-lg border border-emerald-100 bg-white px-3 py-2">1. Verifying image is a valid medical prescription</div>
+                              <div className="rounded-lg border border-emerald-100 bg-white px-3 py-2">2. Extracting medicine names, strengths &amp; Before/After Food ticks</div>
+                              <div className="rounded-lg border border-emerald-100 bg-white px-3 py-2">3. Checking patient allergies &amp; drug interactions</div>
+                            </div>
+                          </div>
+                        ) : scanError ? (
+                          <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
+                            <div className="flex items-center gap-2 text-sm font-semibold">
+                              <AlertTriangle className="h-4 w-4 text-rose-600" />
+                              Image Rejected by Safety Check
+                            </div>
+                            <p className="text-xs leading-relaxed text-rose-800">{scanError}</p>
+                            <button
+                              type="button"
+                              onClick={() => handleFileSelect(null)}
+                              className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-800 hover:bg-rose-100"
+                            >
+                              Choose a Different Photo
+                            </button>
+                          </div>
+                        ) : scanResult ? (
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-2">
+                              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                                Extracted Prescription ({scanResult.id})
+                              </div>
+                              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                                {scanResult.status.replaceAll('_', ' ')}
+                              </span>
+                            </div>
+
+                            <div className="space-y-2">
+                              {scanResult.items.map((item, idx) => (
+                                <div key={idx} className="rounded-xl border border-zinc-200 bg-white p-3 text-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 font-semibold text-zinc-900">
+                                      <Pill className="h-3.5 w-3.5 text-emerald-600" />
+                                      {item.drug_name} {item.strength}
+                                    </div>
+                                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                      item.food_timing && item.food_timing !== 'Not specified'
+                                        ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                        : 'bg-zinc-100 text-zinc-600'
+                                    }`}>
+                                      {item.food_timing || 'Food timing not marked'}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-600">
+                                    <span>Dose: <strong className="text-zinc-800">{item.dose}</strong></span>
+                                    <span>Schedule: <strong className="text-zinc-800">{item.frequency}</strong></span>
+                                    <span>Duration: <strong className="text-zinc-800">{item.duration_days} days</strong></span>
+                                    {item.timing_slots && (
+                                      <span>Slots: <strong className="text-zinc-800">{item.timing_slots}</strong></span>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {scanResult.safety_flags && scanResult.safety_flags.length > 0 ? (
+                              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                                <div className="flex items-center gap-1.5 font-semibold">
+                                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Safety Notes
+                                </div>
+                                {scanResult.safety_flags.map((flag, i) => (
+                                  <div key={i} className="text-[11px]">
+                                    <strong>{flag.severity} ({flag.drug}):</strong> {flag.detail}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                                No allergy or drug interaction conflicts detected.
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex h-full flex-col items-center justify-center py-8 text-center text-xs text-zinc-500">
+                            <ShieldCheck className="mb-2 h-7 w-7 text-emerald-500/70" />
+                            <p className="font-medium text-zinc-700">Prescription Scan Results</p>
+                            <p className="mt-1 max-w-xs text-[11px]">
+                              Select a prescription photo and click <strong>Upload &amp; Check Safety</strong> to see extracted medicines, Before/After Food instructions, and safety checks here.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <p className="text-xs text-zinc-500">
-                    Upload a clear photo of your prescription. Our system checks interactions, allergies, and safe dosages before dispensing.
-                  </p>
-                  {user?.role !== 'PATIENT' && (
-                    <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded-lg border px-2 py-1.5 text-xs" aria-label="Patient">
-                      {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
-                    </select>
-                  )}
-                  {(user?.role === 'PHARMACIST' || user?.role === 'PATIENT') && (
-                    <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescribing Doctor ID (e.g. doc001)" className="w-full rounded-lg border px-2 py-1.5 text-xs" />
-                  )}
-                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 px-4 py-5 text-center transition hover:border-emerald-500 hover:bg-emerald-50">
-                    <Upload className="h-5 w-5 text-emerald-600" />
-                    <span className="text-xs font-semibold text-zinc-800">
-                      {rxFile ? `Selected: ${rxFile.name}` : 'Click to Choose Prescription Photo (JPG / PNG)'}
-                    </span>
-                    <span className="text-[11px] text-zinc-500">Reads medicines, strengths &amp; Before/After Food ticks</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => setRxFile(e.target.files?.[0] || null)}
-                      className="hidden"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={uploading}
-                    onClick={(e) => {
-                      if (!rxFile) {
-                        e.preventDefault();
-                        setMsg('Please choose a prescription photo first.');
-                      }
-                    }}
-                    className="w-full rounded-lg bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    {uploading ? 'Reading prescription...' : 'Upload & Check Safety'}
-                  </button>
-                </form>
+                </div>
               )}
 
               {/* Doctor & Pharmacist Digital Prescription Builder (with + Add Medicine & + New Medicine) */}

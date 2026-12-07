@@ -129,6 +129,21 @@ class ScannerUnavailable(RuntimeError):
     """Raised when an image cannot be read (no API key, API error, or nothing legible)."""
 
 
+def check_prescription_guardrail(content: str) -> Optional[str]:
+    """Return rejection reason if Gemini classified the image as NOT a medical prescription."""
+    match = re.search(r"\{.*\}", content or "", re.DOTALL)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, dict) and parsed.get("is_medical_prescription") is False:
+        reason = str(parsed.get("rejection_reason") or "This image does not appear to be a valid medical prescription.").strip()
+        return reason
+    return None
+
+
 def parse_extraction(content: str) -> List[Dict[str, Any]]:
     """
     Validate Gemini's JSON. Every item needs a drug name; confidences are clamped to [0, 1] and any
@@ -187,16 +202,19 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
 
             llm = ChatGoogleGenerativeAI(
                 model=GEMINI_OCR_MODEL,
-                temperature=0.0,
                 api_key=api_key,
-                max_retries=2,
+                max_retries=1,
+                timeout=25,
             )
             b64_img = base64.b64encode(image_bytes).decode("ascii")
             mime = state.get("mime_type") or "image/png"
             prompt_text = (
-                "You are a clinical prescription reader. Extract every medicine line item strictly from what is written or ticked in this prescription image. "
+                "First, verify whether this image is a genuine medical prescription (handwritten or printed). "
+                "If it is NOT a medical prescription (e.g. a selfie, landscape, food, random object, meme, or unrelated document), "
+                "return ONLY JSON: {\"is_medical_prescription\": false, \"rejection_reason\": \"Brief explanation why it is not a prescription\", \"items\": []}. "
+                "If it IS a medical prescription, extract every medicine line item strictly from what is written or ticked in the image. "
                 "NEVER guess or recommend unprinted instructions. Look carefully for printed checkboxes, tick marks (✓), circles, or handwritten notes indicating meal timing (Before Food / After Food / With Food / Empty Stomach) and morning/afternoon/night schedules (e.g. 1-0-1). "
-                "Return ONLY valid JSON with key 'items': a list of objects with: "
+                "Return ONLY valid JSON with keys 'is_medical_prescription': true and 'items': a list of objects with: "
                 "raw_text (string), drug_name (string), strength (string e.g. '650 mg'), dose (string e.g. '1 tablet'), "
                 "route (string e.g. 'oral'), frequency (string e.g. 'twice daily'), frequency_per_day (int), "
                 "duration_days (int), food_timing (string: 'Before Food', 'After Food', 'With Food', 'Empty Stomach', or 'Not Specified' strictly based on image ticks/text), "
@@ -212,11 +230,22 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
             )
             res = llm.invoke([msg])
             content = res.content if isinstance(res.content, str) else str(res.content)
+            rejection = check_prescription_guardrail(content)
+            if rejection:
+                registry.log_audit_event(
+                    agent_id=state.get("uploaded_by") or state.get("prescriber_id") or "SafeRxGuardrail",
+                    role="SYSTEM",
+                    action="IMAGE_GUARDRAIL_REJECTED",
+                    target_resource="PrescriptionUpload",
+                    status="DENIED",
+                    reasoning=rejection,
+                )
+                raise ValueError(f"Image rejected by safety guardrail: {rejection}")
             items = parse_extraction(content)
             if items:
                 return {**state, "raw_items": items}
-            raise ScannerUnavailable("No legible medicine lines were found in the image. Enter the items manually.")
-        except ScannerUnavailable:
+            raise ScannerUnavailable("No legible medicine lines were found in the image. Please upload a clearer prescription photo.")
+        except (ScannerUnavailable, ValueError):
             raise
         except Exception as exc:
             raise ScannerUnavailable(f"Prescription scanner error: {exc}") from exc
