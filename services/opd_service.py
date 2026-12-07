@@ -52,7 +52,8 @@ def predict_wait_minutes(
     learned = wait_model.predict(booked_ahead + walkin_ahead, avg_consult_mins, doctor_busy, hour=hour_of_day)
     if learned is not None:
         est = max(learned[0], float(current_remaining_mins))
-        return max(0, int(round(est + float(doctor_delay_mins))))
+        min_floor = 3 if doctor_busy else 2
+        return max(min_floor, int(round(est + float(doctor_delay_mins))))
     return baseline_wait_minutes(booked_ahead, walkin_ahead, avg_consult_mins,
                                  int(round(doctor_delay_mins + current_remaining_mins)), hour_of_day)
 

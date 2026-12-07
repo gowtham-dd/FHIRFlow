@@ -162,6 +162,8 @@ def parse_extraction(content: str) -> List[Dict[str, Any]]:
             "frequency": str(it.get("frequency") or "")[:60],
             "frequency_per_day": it.get("frequency_per_day") if isinstance(it.get("frequency_per_day"), int) else None,
             "duration_days": it.get("duration_days") if isinstance(it.get("duration_days"), int) else None,
+            "food_timing": str(it.get("food_timing") or "Not Specified")[:40],
+            "timing_slots": str(it.get("timing_slots") or "")[:60],
             "confidence": conf,
         })
     return clean
@@ -192,11 +194,14 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
             b64_img = base64.b64encode(image_bytes).decode("ascii")
             mime = state.get("mime_type") or "image/png"
             prompt_text = (
-                "You are a clinical prescription reader. Extract every medicine line item from this prescription image. "
-                "Do NOT guess unclear handwriting. Return ONLY valid JSON with key 'items': a list of objects with: "
+                "You are a clinical prescription reader. Extract every medicine line item strictly from what is written or ticked in this prescription image. "
+                "NEVER guess or recommend unprinted instructions. Look carefully for printed checkboxes, tick marks (✓), circles, or handwritten notes indicating meal timing (Before Food / After Food / With Food / Empty Stomach) and morning/afternoon/night schedules (e.g. 1-0-1). "
+                "Return ONLY valid JSON with key 'items': a list of objects with: "
                 "raw_text (string), drug_name (string), strength (string e.g. '650 mg'), dose (string e.g. '1 tablet'), "
                 "route (string e.g. 'oral'), frequency (string e.g. 'twice daily'), frequency_per_day (int), "
-                "duration_days (int), confidence (object with keys drug_name, strength, dose, route, frequency, duration as floats 0.0-1.0), "
+                "duration_days (int), food_timing (string: 'Before Food', 'After Food', 'With Food', 'Empty Stomach', or 'Not Specified' strictly based on image ticks/text), "
+                "timing_slots (string e.g. 'Morning, Night' or '1-0-1' if marked, else ''), "
+                "confidence (object with keys drug_name, strength, dose, route, frequency, duration as floats 0.0-1.0), "
                 "uncertain_fields (list of field names < 0.90)."
             )
             msg = HumanMessage(
@@ -266,6 +271,8 @@ def _confidence_gate_node(state: SafeRxState) -> SafeRxState:
             "frequency": str(item.get("frequency") or f"{freq_int}x daily"),
             "frequency_per_day": freq_int,
             "duration_days": int(item.get("duration_days") or 5),
+            "food_timing": str(item.get("food_timing") or "Not Specified"),
+            "timing_slots": str(item.get("timing_slots") or ""),
             "field_confidence": field_confs,
             "uncertain_fields": uncertain,
         }

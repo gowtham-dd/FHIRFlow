@@ -95,7 +95,19 @@ export default function OpdQueuePage() {
   const [slot, setSlot] = useState('');
   const [newP, setNewP] = useState<{ first_name: string; last_name: string; phone: string; date_of_birth: string } | null>(null);
 
-  const loadQueue = async () => {
+  const loadQueue = async (activeUser?: AuthUser | null) => {
+    const u = activeUser ?? user;
+    if (u?.role === 'PATIENT') {
+      const [ov, nt] = await Promise.all([
+        api<{ tokens: TokenItem[] }>('/api/me/overview'),
+        api<{ notifications: AlertItem[] }>('/api/opd/notifications').catch(() => ({ notifications: [] })),
+      ]);
+      setTokens(ov.tokens || []);
+      setAlerts(nt.notifications || []);
+      setDoctors([]);
+      setProposals([]);
+      return;
+    }
     const res = await authFetch('/api/opd/queue');
     if (res.ok) {
       const d = await res.json();
@@ -134,16 +146,27 @@ export default function OpdQueuePage() {
   useEffect(() => {
     const init = async () => {
       let current = getStoredUser();
-      if (!current || !['RECEPTIONIST', 'ADMIN'].includes(current.role)) {
+      if (!current) {
         current = await loginDemoUser('recep001', 'demo');
       }
       setUser(current);
-      await loadQueue();
+      await loadQueue(current);
     };
     init().catch((e) => setMsg(String(e)));
   }, []);
 
-  const waitingTokens = useMemo(() => tokens.filter((t) => t.status === 'WAITING'), [tokens]);
+  const visibleDoctors = useMemo(() => {
+    if (user?.role === 'DOCTOR') return doctors.filter((d) => d.doctor_id === user.user_id);
+    return doctors;
+  }, [doctors, user]);
+
+  const visibleTokens = useMemo(() => {
+    if (user?.role === 'DOCTOR') return tokens.filter((t) => t.doctor_id === user.user_id);
+    if (user?.role === 'PATIENT') return tokens.filter((t) => t.patient_id === user.user_id);
+    return tokens;
+  }, [tokens, user]);
+
+  const waitingTokens = useMemo(() => visibleTokens.filter((t) => t.status === 'WAITING'), [visibleTokens]);
 
   const avgPredictedWait = useMemo(() => {
     if (waitingTokens.length === 0) return 0;
@@ -152,9 +175,9 @@ export default function OpdQueuePage() {
   }, [waitingTokens]);
 
   const filteredTokens = useMemo(() => {
-    if (deptFilter === 'ALL') return tokens;
-    return tokens.filter((t) => t.department === deptFilter);
-  }, [tokens, deptFilter]);
+    if (deptFilter === 'ALL') return visibleTokens;
+    return visibleTokens.filter((t) => t.department === deptFilter);
+  }, [visibleTokens, deptFilter]);
 
   const handleIssueToken = (e: React.FormEvent) => {
     e.preventDefault();
@@ -221,10 +244,19 @@ export default function OpdQueuePage() {
               <ArrowLeft className="h-4 w-4" /> Workspaces
             </Link>
             <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
-              Smart OPD Queue &amp; Wait-Time Board
+              {user?.role === 'PATIENT'
+                ? 'My OPD Wait Time & Token'
+                : user?.role === 'DOCTOR'
+                ? 'My Upcoming OPD Patients'
+                : 'Smart OPD Queue & Wait-Time Board'}
             </h1>
             <p className="text-xs text-zinc-500">
-              Signed in as {user?.name} ({user?.role}) · Today&apos;s queue · Booked patients served by slot, walk-ins by arrival
+              Signed in as {user?.name} ({user?.role})
+              {user?.role === 'PATIENT'
+                ? ' · Your personal token status and estimated wait time'
+                : user?.role === 'DOCTOR'
+                ? ' · Patients assigned to you today'
+                : " · Today's hospital queue · Booked patients served by slot, walk-ins by arrival"}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -264,6 +296,52 @@ export default function OpdQueuePage() {
         ))}
         {msg && <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm text-violet-900">{msg}</div>}
 
+        {/* PATIENT-ONLY VIEW: Show only their own token & wait time */}
+        {user?.role === 'PATIENT' ? (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                <Clock className="h-4 w-4 text-violet-600" /> My Token &amp; Estimated Wait Time
+              </div>
+              {visibleTokens.length === 0 ? (
+                <p className="text-sm text-zinc-500">You do not have an active OPD token right now.</p>
+              ) : (
+                <div className="space-y-3">
+                  {visibleTokens.map((t) => (
+                    <div key={t.id} className="rounded-xl border border-violet-200 bg-violet-50/70 p-4 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-lg font-bold text-violet-900">{t.token_number}</span>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-violet-800">{t.status}</span>
+                      </div>
+                      <div className="text-sm text-zinc-800">{t.department} · {t.visit_type}</div>
+                      <div className="text-sm font-semibold text-violet-700">
+                        {t.status === 'WAITING' ? `Estimated wait: ~${t.predicted_wait_mins} mins` : `Status: ${t.status}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                <Bell className="h-4 w-4 text-emerald-600" /> My SMS / WhatsApp Alerts
+              </div>
+              {alerts.length === 0 ? (
+                <p className="text-xs text-zinc-500">No alerts yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {alerts.map((a) => (
+                    <div key={a.id} className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 text-xs">
+                      <div className="font-semibold text-emerald-900">{a.title}</div>
+                      <div className="mt-0.5 text-zinc-700">{a.message}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+        <>
         {/* KPI Strip */}
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
@@ -289,7 +367,8 @@ export default function OpdQueuePage() {
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          {/* Issue Token (Mode B) */}
+          {/* Issue Token (Receptionist / Admin only) */}
+          {(user?.role === 'ADMIN' || user?.role === 'RECEPTIONIST') && (
           <form data-tour="opd-checkin" onSubmit={handleIssueToken} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
             <div className="flex items-center gap-2 font-semibold text-zinc-900">
               <Users className="h-4 w-4 text-violet-600" /> Check-In Patient
@@ -357,17 +436,18 @@ export default function OpdQueuePage() {
                 className="w-full rounded-lg border px-3 py-2 text-sm" />
             )}
             <button type="submit" className="w-full rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700">
-              Issue Token &amp; Send WhatsApp Alert
+              Issue Token &amp; Send SMS Alert
             </button>
           </form>
+          )}
 
           {/* Doctor Delay & Auto-Rebalance */}
-          <div data-tour="opd-delay" className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <div data-tour="opd-delay" className={`${user?.role === 'DOCTOR' ? 'lg:col-span-3' : 'lg:col-span-2'} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm`}>
             <div className="mb-3 flex items-center gap-2 font-semibold text-zinc-900">
-              <Clock className="h-4 w-4 text-violet-600" /> Doctor Workload &amp; Late-Doctor Rebalancing (staff-approved)
+              <Clock className="h-4 w-4 text-violet-600" /> {user?.role === 'DOCTOR' ? 'My OPD Schedule & Delay Status' : 'Doctor Workload & Late-Doctor Rebalancing (staff-approved)'}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {doctors.map((d) => {
+              {visibleDoctors.map((d) => {
                 const qLen = tokens.filter((t) => t.doctor_id === d.doctor_id && t.status === 'WAITING').length;
                 return (
                   <div key={d.doctor_id} className="flex items-center justify-between rounded-xl border bg-zinc-50 p-3 text-xs">
@@ -502,6 +582,8 @@ export default function OpdQueuePage() {
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

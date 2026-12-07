@@ -23,7 +23,7 @@ import {
   runDoctorClearanceAgent, runDoctorDispatchScanAgent, runDoctorReadinessAgent,
 } from '@/lib/api';
 
-type Section = 'opd' | 'studio' | 'today' | 'schedule' | 'patient' | 'agents';
+type Section = 'opd' | 'studio' | 'today' | 'schedule' | 'patient';
 
 const DOCTOR = { id: 'DOC001', name: 'Dr. Sarah Jenkins' };
 
@@ -124,7 +124,6 @@ export default function DoctorPage() {
     { id: 'today', label: 'Today', icon: ClipboardCheck, badge: notifications.length, hint: 'Readiness, upcoming surgeries and notifications' },
     { id: 'schedule', label: 'Schedule', icon: CalendarDays, hint: 'Your week' },
     { id: 'patient', label: 'Patient chart', icon: HeartPulse, hint: 'Vitals and performance' },
-    { id: 'agents', label: 'Clinical agents', icon: Bot, hint: 'Readiness, clearance and scan dispatch' },
   ];
 
   const quickActions = (
@@ -288,50 +287,6 @@ export default function DoctorPage() {
           <PageHeader title="Patient chart" subtitle="Live vitals for your next surgical patient and your recent performance." actions={quickActions} />
           <EhrVitalsWidget />
           <DoctorAnalyticsGraphs />
-        </div>
-      )}
-
-      {section === 'agents' && (
-        <div>
-          <PageHeader title="Clinical agents" subtitle="Each agent reads the chart, reasons with Gemini and records an audit entry." />
-          <AgentRunner
-            agents={[
-              {
-                id: 'readiness',
-                name: 'Surgery readiness coordinator',
-                description: 'Checks labs, imaging, blood bank, insurance and theatre allocation for a surgical claim.',
-                icon: ClipboardCheck,
-                inputs: [{ key: 'claim', label: 'Claim', options: [{ value: 'CLM001', label: 'CLM001 · CABG' }, { value: 'CLM002', label: 'CLM002 · Knee' }] }],
-                defaults: { claim: 'CLM001' },
-                run: (v) => runDoctorReadinessAgent(v.claim || 'CLM001'),
-              },
-              {
-                id: 'clearance',
-                name: 'Pre-op clinical clearance',
-                description: 'Reviews EHR vitals and the ASA physical-status class to recommend clearance.',
-                icon: ShieldCheck,
-                inputs: [
-                  { key: 'patient', label: 'Patient', options: (patients.length ? patients : [{ id: 'pat001', first_name: 'Robert', last_name: 'Johnson' } as PatientRecord]).map((p) => ({ value: p.id, label: `${p.first_name} ${p.last_name}` })) },
-                  { key: 'asa', label: 'ASA class', options: ['ASA_I', 'ASA_II', 'ASA_III', 'ASA_IV'].map((a) => ({ value: a, label: a.replace('_', ' ') })) },
-                ],
-                defaults: { patient: 'pat001', asa: 'ASA_II' },
-                run: (v) => runDoctorClearanceAgent(v.patient || 'pat001', v.asa || 'ASA_II'),
-              },
-              {
-                id: 'dispatch',
-                name: 'Diagnostic scan dispatcher',
-                description: 'Turns your order into a FHIR ServiceRequest and sends it to the lab queue.',
-                icon: FlaskConical,
-                inputs: [
-                  { key: 'scan', label: 'Scan', placeholder: 'e.g. Pre-op cardiac MRI' },
-                  { key: 'priority', label: 'Priority', options: ['ROUTINE', 'URGENT', 'EMERGENCY'].map((p) => ({ value: p, label: p.toLowerCase() })) },
-                ],
-                defaults: { scan: 'Pre-op cardiac MRI', priority: 'URGENT' },
-                run: (v) =>
-                  runDoctorDispatchScanAgent({ doctor_name: DOCTOR.name, patient_name: 'Robert Johnson', scan_name: v.scan || 'Pre-op cardiac MRI', priority: v.priority || 'URGENT' }),
-              },
-            ]}
-          />
         </div>
       )}
 

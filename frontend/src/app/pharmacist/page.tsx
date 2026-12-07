@@ -25,6 +25,8 @@ interface RxLineItem {
   frequency: string;
   frequency_per_day: number;
   duration_days: number;
+  food_timing?: string;
+  timing_slots?: string;
   field_confidence?: Record<string, number>;
   uncertain_fields?: string[];
   resolved?: boolean;
@@ -536,7 +538,7 @@ export default function SafeRxPharmacistPage() {
               )}
             </div>
 
-            {scanner && (
+            {scanner && user?.role !== 'PATIENT' && (
               <div className="rounded-2xl border border-zinc-200 bg-white p-4 text-xs shadow-sm">
                 <div className="mb-2 font-semibold text-zinc-900">Scanner accuracy (measured from your corrections)</div>
                 {scanner.has_data ? (
@@ -630,6 +632,16 @@ export default function SafeRxPharmacistPage() {
                           </div>
                           <div className="text-zinc-600">
                             {it.dose} · {it.route} · {it.frequency} · {it.duration_days} days
+                            {it.food_timing && it.food_timing !== 'Not Specified' && (
+                              <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                                {it.food_timing}
+                              </span>
+                            )}
+                            {it.timing_slots && (
+                              <span className="ml-1 rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-700">
+                                {it.timing_slots}
+                              </span>
+                            )}
                           </div>
                           {it.field_confidence && (
                             <div className="flex flex-wrap gap-1 pt-1">
