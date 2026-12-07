@@ -75,6 +75,7 @@ interface AlertItem {
 
 export default function OpdQueuePage() {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [fromPortal, setFromPortal] = useState<string | null>(null);
   const [doctors, setDoctors] = useState<DoctorState[]>([]);
   const [tokens, setTokens] = useState<TokenItem[]>([]);
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
@@ -145,8 +146,18 @@ export default function OpdQueuePage() {
 
   useEffect(() => {
     const init = async () => {
+      const from = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('from') : null;
+      if (from && ['patient', 'doctor', 'admin'].includes(from)) {
+        setFromPortal(from);
+      }
+      const expectedRole = from === 'patient' ? 'PATIENT' : from === 'doctor' ? 'DOCTOR' : from === 'admin' ? 'ADMIN' : null;
+      const defaultUserId = from === 'patient' ? 'pat001' : from === 'doctor' ? 'doc001' : from === 'admin' ? 'admin001' : 'recep001';
       let current = getStoredUser();
-      if (!current) {
+      if (expectedRole) {
+        if (!current || current.role !== expectedRole) {
+          current = await loginDemoUser(defaultUserId, 'demo');
+        }
+      } else if (!current) {
         current = await loginDemoUser('recep001', 'demo');
       }
       setUser(current);
@@ -235,10 +246,15 @@ export default function OpdQueuePage() {
   const docName = (id: string) => doctors.find((d) => d.doctor_id === id)?.doctor_name || id;
 
   const dashboardHref =
-    user?.role === 'ADMIN' ? '/admin'
+    fromPortal === 'patient' ? '/patient'
+    : fromPortal === 'doctor' ? '/doctor'
+    : fromPortal === 'admin' ? '/admin'
+    : user?.role === 'ADMIN' ? '/admin'
     : user?.role === 'DOCTOR' ? '/doctor'
     : user?.role === 'PATIENT' ? '/patient'
     : '/login';
+
+  const rxHref = fromPortal ? `/pharmacist?from=${fromPortal}` : '/pharmacist';
 
   return (
     <div className="min-h-screen bg-zinc-50 px-6 py-8">
@@ -248,10 +264,10 @@ export default function OpdQueuePage() {
           <div>
             <div className="flex items-center gap-3 text-sm">
               <Link href={dashboardHref} className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-zinc-900">
-                <ArrowLeft className="h-4 w-4" /> Back to {user?.role === 'PATIENT' ? 'My Care' : user?.role === 'DOCTOR' ? 'Doctor Dashboard' : user?.role === 'ADMIN' ? 'Admin Dashboard' : 'Workspaces'}
+                <ArrowLeft className="h-4 w-4" /> Back to {fromPortal === 'patient' || user?.role === 'PATIENT' ? 'My Care' : fromPortal === 'doctor' || user?.role === 'DOCTOR' ? 'Doctor Dashboard' : fromPortal === 'admin' || user?.role === 'ADMIN' ? 'Admin Dashboard' : 'Sign In'}
               </Link>
               <span className="text-zinc-300">|</span>
-              <Link href="/pharmacist" className="text-xs font-medium text-emerald-700 hover:underline">
+              <Link href={rxHref} className="text-xs font-medium text-emerald-700 hover:underline">
                 {user?.role === 'PATIENT' ? 'Upload Prescription' : 'Prescription Safety'}
               </Link>
             </div>

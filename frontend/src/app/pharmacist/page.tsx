@@ -77,6 +77,7 @@ interface MedicineRow {
 
 export default function SafeRxPharmacistPage() {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [fromPortal, setFromPortal] = useState<string | null>(null);
   const [tab, setTab] = useState<'queue' | 'catalogue' | 'fhir'>('queue');
   const [queue, setQueue] = useState<RxQueueItem[]>([]);
   const [medicines, setMedicines] = useState<MedicineRow[]>([]);
@@ -160,8 +161,18 @@ export default function SafeRxPharmacistPage() {
 
   useEffect(() => {
     const init = async () => {
+      const from = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('from') : null;
+      if (from && ['patient', 'doctor', 'admin'].includes(from)) {
+        setFromPortal(from);
+      }
+      const expectedRole = from === 'patient' ? 'PATIENT' : from === 'doctor' ? 'DOCTOR' : from === 'admin' ? 'ADMIN' : null;
+      const defaultUserId = from === 'patient' ? 'pat001' : from === 'doctor' ? 'doc001' : from === 'admin' ? 'admin001' : 'pharm001';
       let current = getStoredUser();
-      if (!current || !['PHARMACIST', 'DOCTOR'].includes(current.role)) {
+      if (expectedRole) {
+        if (!current || current.role !== expectedRole) {
+          current = await loginDemoUser(defaultUserId, 'demo');
+        }
+      } else if (!current || !['PHARMACIST', 'DOCTOR', 'PATIENT', 'ADMIN'].includes(current.role)) {
         current = await loginDemoUser('pharm001', 'demo');
       }
       setUser(current);
@@ -421,10 +432,15 @@ export default function SafeRxPharmacistPage() {
   };
 
   const dashboardHref =
-    user?.role === 'ADMIN' ? '/admin'
+    fromPortal === 'patient' ? '/patient'
+    : fromPortal === 'doctor' ? '/doctor'
+    : fromPortal === 'admin' ? '/admin'
+    : user?.role === 'ADMIN' ? '/admin'
     : user?.role === 'DOCTOR' ? '/doctor'
     : user?.role === 'PATIENT' ? '/patient'
     : '/login';
+
+  const opdHref = fromPortal ? `/opd?from=${fromPortal}` : '/opd';
 
   return (
     <div className="min-h-screen bg-zinc-50 px-6 py-8">
@@ -434,35 +450,41 @@ export default function SafeRxPharmacistPage() {
           <div>
             <div className="flex items-center gap-3 text-sm">
               <Link href={dashboardHref} className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-zinc-900">
-                <ArrowLeft className="h-4 w-4" /> Back to {user?.role === 'PATIENT' ? 'My Care' : user?.role === 'DOCTOR' ? 'Doctor Dashboard' : user?.role === 'ADMIN' ? 'Admin Dashboard' : 'Workspaces'}
+                <ArrowLeft className="h-4 w-4" /> Back to {fromPortal === 'patient' || user?.role === 'PATIENT' ? 'My Care' : fromPortal === 'doctor' || user?.role === 'DOCTOR' ? 'Doctor Dashboard' : fromPortal === 'admin' || user?.role === 'ADMIN' ? 'Admin Dashboard' : 'Sign In'}
               </Link>
               {user?.role !== 'PHARMACIST' && (
                 <>
                   <span className="text-zinc-300">|</span>
-                  <Link href="/opd" className="text-xs font-medium text-violet-700 hover:underline">
+                  <Link href={opdHref} className="text-xs font-medium text-violet-700 hover:underline">
                     {user?.role === 'PATIENT' ? 'My OPD Wait Time' : 'OPD Queue'}
                   </Link>
                 </>
               )}
             </div>
             <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
-              Prescription Safety &amp; Pharmacy Desk
+              {user?.role === 'PATIENT' ? 'My Prescriptions & Upload' : 'Prescription Safety & Pharmacy Desk'}
             </h1>
             <p className="text-xs text-zinc-500">
               Active User: <strong className="text-zinc-900">{user?.name} ({user?.role})</strong> · Patient allergies, dosage &amp; interaction checks
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => switchRole('pharm001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'PHARMACIST' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-zinc-100'}`}>
-              Pharmacist (pharm001)
-            </button>
-            <button onClick={() => switchRole('doc001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'DOCTOR' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white hover:bg-zinc-100'}`}>
-              Doctor (doc001)
-            </button>
-            <button onClick={() => switchRole('pat001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'PATIENT' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white hover:bg-zinc-100'}`}>
-              Patient (pat001)
-            </button>
-          </div>
+          {!fromPortal ? (
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => switchRole('pharm001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'PHARMACIST' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white hover:bg-zinc-100'}`}>
+                Pharmacist (pharm001)
+              </button>
+              <button onClick={() => switchRole('doc001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'DOCTOR' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white hover:bg-zinc-100'}`}>
+                Doctor (doc001)
+              </button>
+              <button onClick={() => switchRole('pat001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'PATIENT' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white hover:bg-zinc-100'}`}>
+                Patient (pat001)
+              </button>
+            </div>
+          ) : (
+            <Link href="/login" className="rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100">
+              Switch Account
+            </Link>
+          )}
         </div>
 
         {msg && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">{msg}</div>}

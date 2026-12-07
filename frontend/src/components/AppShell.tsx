@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { AuthUser, getStoredUser } from '@/lib/auth';
+import { AuthUser, getStoredUser, loginDemoUser } from '@/lib/auth';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Clock, HeartPulse, LogOut, Menu, Pill, PlayCircle, Sparkles, X } from 'lucide-react';
@@ -44,8 +44,21 @@ export default function AppShell<T extends string>({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signedIn, setSignedIn] = useState<AuthUser | null>(null);
   useEffect(() => {
-    Promise.resolve().then(() => setSignedIn(getStoredUser()));
-  }, []);
+    const defaultUser: Record<Role, string> = {
+      ADMIN: 'admin001',
+      DOCTOR: 'doc001',
+      PATIENT: 'pat001',
+      LAB_TECH: 'lab001',
+    };
+    const stored = getStoredUser();
+    if (stored && stored.role === role) {
+      Promise.resolve().then(() => setSignedIn(stored));
+    } else {
+      loginDemoUser(defaultUser[role], 'demo')
+        .then((u) => setSignedIn(u))
+        .catch(() => setSignedIn(stored));
+    }
+  }, [role]);
   const base = ROLE_META[role];
   // Show the actual signed-in person, not a hardcoded demo name
   const meta = signedIn && signedIn.role === role
@@ -120,13 +133,13 @@ export default function AppShell<T extends string>({
           <PlayCircle className="h-[18px] w-[18px] text-brand-600" />
           <span>Guided Product Tour</span>
         </button>
-        <Link href="/opd" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
+        <Link href={`/opd?from=${role.toLowerCase()}`} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
           <Clock className="h-[18px] w-[18px] text-violet-600" />
-          <span>OPD Queue (PSID-01)</span>
+          <span>{role === 'PATIENT' ? 'My OPD Wait Time' : role === 'DOCTOR' ? 'My OPD Queue' : 'OPD Queue & Wait-Time'}</span>
         </Link>
-        <Link href="/pharmacist" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
+        <Link href={`/pharmacist?from=${role.toLowerCase()}`} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
           <Pill className="h-[18px] w-[18px] text-emerald-600" />
-          <span>SafeRx (PSID-02)</span>
+          <span>{role === 'PATIENT' ? 'Upload Prescription' : role === 'DOCTOR' ? 'Write & Check Rx' : 'SafeRx Pharmacy Desk'}</span>
         </Link>
       </nav>
 
