@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
-import { Activity, BarChart2, Bed, Bell, Bot, CalendarClock, FileText, LayoutDashboard, Sparkles, Users, Workflow } from 'lucide-react';
+import { Activity, BarChart2, Bed, Bell, Bot, CalendarClock, Clock, FileText, LayoutDashboard, Pill, Sparkles, Users, Workflow } from 'lucide-react';
 import AppShell, { NavItem } from '@/components/AppShell';
 import AgenticStudio from '@/components/AgenticStudio';
 import AgentRunner from '@/components/AgentRunner';
@@ -10,6 +10,8 @@ import ActivityLog from '@/components/ActivityLog';
 import AdminOverview from '@/components/admin/AdminOverview';
 import ClaimsCenter from '@/components/admin/ClaimsCenter';
 import AdminPatientManagementView from '@/components/AdminPatientManagementView';
+import OpdWorkspace from '@/components/OpdWorkspace';
+import SafeRxWorkspace from '@/components/SafeRxWorkspace';
 import { PageHeader } from '@/components/ui';
 import {
   Claim, DashboardStats, Doctor, EscalationTicket, HospitalCapacity, OtBookingRequest, PolicyUpdate,
@@ -17,7 +19,7 @@ import {
   runOperationClaimsAgent, runResourceOptimizerAgent,
 } from '@/lib/api';
 
-type Section = 'studio' | 'overview' | 'patients' | 'claims' | 'agents' | 'activity';
+type Section = 'studio' | 'opd_queue' | 'medicines' | 'overview' | 'patients' | 'claims' | 'agents' | 'activity';
 
 export default function AdminPage() {
   const [section, setSection] = useState<Section>('studio');
@@ -53,6 +55,8 @@ export default function AdminPage() {
 
   const nav: NavItem<Section>[] = [
     { id: 'studio', label: 'Agentic Studio', icon: Sparkles, hint: 'Ask for anything — the studio uses every admin tool for you' },
+    { id: 'opd_queue', label: 'OPD Queue & Wait-Time', icon: Clock, hint: 'Live tokens, wait predictions & doctor rebalancing' },
+    { id: 'medicines', label: 'Medicine Catalogue', icon: Pill, hint: 'Add new medicines & review prescriptions' },
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: otRequests.length, hint: 'Capacity, approvals and roster' },
     { id: 'patients', label: 'Patients', icon: Users, hint: 'Directory and AI-assisted intake' },
     { id: 'claims', label: 'Claims & policy', icon: FileText, hint: 'Multi-agent claim validation with voice follow-up' },
@@ -76,6 +80,10 @@ export default function AdminPage() {
           ]}
         />
       )}
+
+      {section === 'opd_queue' && <OpdWorkspace embedded forcedRole="ADMIN" />}
+
+      {section === 'medicines' && <SafeRxWorkspace embedded forcedRole="ADMIN" />}
 
       {section === 'overview' && (
         <AdminOverview stats={stats} capacity={capacity} otRequests={otRequests} doctors={doctors} claims={claims} onChanged={load} />

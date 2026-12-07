@@ -3,8 +3,8 @@
 import React, { useCallback, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
 import {
-  Activity, Bell, CalendarDays, CalendarPlus, CheckCircle2, CircleAlert, ClipboardCheck, FlaskConical,
-  HeartPulse, ScanLine, ShieldCheck, Sparkles, Stethoscope, Bot,
+  Activity, Bell, CalendarDays, CalendarPlus, CheckCircle2, CircleAlert, ClipboardCheck, Clock, FlaskConical,
+  HeartPulse, Pill, ScanLine, ShieldCheck, Sparkles, Stethoscope, Bot,
 } from 'lucide-react';
 import AppShell, { NavItem } from '@/components/AppShell';
 import AgenticStudio from '@/components/AgenticStudio';
@@ -14,6 +14,8 @@ import DoctorCalendarWidget from '@/components/DoctorCalendarWidget';
 import DoctorAnalyticsGraphs from '@/components/DoctorAnalyticsGraphs';
 import EhrVitalsWidget from '@/components/EhrVitalsWidget';
 import AnesthesiaRiskModal from '@/components/AnesthesiaRiskModal';
+import OpdWorkspace from '@/components/OpdWorkspace';
+import SafeRxWorkspace from '@/components/SafeRxWorkspace';
 import {
   Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, StatusBadge, cx, inputClass,
 } from '@/components/ui';
@@ -23,7 +25,7 @@ import {
   runDoctorClearanceAgent, runDoctorDispatchScanAgent, runDoctorReadinessAgent,
 } from '@/lib/api';
 
-type Section = 'opd' | 'studio' | 'today' | 'schedule' | 'patient';
+type Section = 'opd' | 'opd_queue' | 'rx' | 'studio' | 'today' | 'schedule' | 'patient';
 
 const DOCTOR = { id: 'DOC001', name: 'Dr. Sarah Jenkins' };
 
@@ -120,6 +122,8 @@ export default function DoctorPage() {
 
   const nav: NavItem<Section>[] = [
     { id: 'opd', label: 'OPD consults', icon: Stethoscope, hint: 'Queue, consented records and safety-checked prescriptions' },
+    { id: 'opd_queue', label: 'My OPD Queue', icon: Clock, hint: 'Upcoming OPD patients assigned to you today' },
+    { id: 'rx', label: 'Write & Check Rx', icon: Pill, hint: 'Create prescriptions with allergy & dosage checks' },
     { id: 'studio', label: 'Agentic Studio', icon: Sparkles, hint: 'Ask, book, order and run your clinical agents in one place' },
     { id: 'today', label: 'Today', icon: ClipboardCheck, badge: notifications.length, hint: 'Readiness, upcoming surgeries and notifications' },
     { id: 'schedule', label: 'Schedule', icon: CalendarDays, hint: 'Your week' },
@@ -145,6 +149,10 @@ export default function DoctorPage() {
   return (
     <AppShell role="DOCTOR" nav={nav} active={section} onNavigate={setSection}>
       {section === 'opd' && <DoctorConsultHub />}
+
+      {section === 'opd_queue' && <OpdWorkspace embedded forcedRole="DOCTOR" />}
+
+      {section === 'rx' && <SafeRxWorkspace embedded forcedRole="DOCTOR" />}
 
       {section === 'studio' && (
         <AgenticStudio

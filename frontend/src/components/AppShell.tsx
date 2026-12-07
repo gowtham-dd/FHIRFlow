@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { AuthUser, getStoredUser, loginDemoUser } from '@/lib/auth';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Clock, HeartPulse, LogOut, Menu, Pill, PlayCircle, Sparkles, X } from 'lucide-react';
+import { HeartPulse, LogOut, Menu, PlayCircle, Sparkles, X } from 'lucide-react';
 import { startGlobalProductTour } from './GuidedTourOverlay';
 import { cx } from './ui';
 
@@ -119,9 +119,6 @@ export default function AppShell<T extends string>({
         })}
 
         <div className="my-3 mx-3 border-t border-zinc-100" />
-        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Clinical Modules
-        </div>
         <button
           type="button"
           onClick={() => {
@@ -133,14 +130,6 @@ export default function AppShell<T extends string>({
           <PlayCircle className="h-[18px] w-[18px] text-brand-600" />
           <span>Guided Product Tour</span>
         </button>
-        <Link href={`/opd?from=${role.toLowerCase()}`} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
-          <Clock className="h-[18px] w-[18px] text-violet-600" />
-          <span>{role === 'PATIENT' ? 'My OPD Wait Time' : role === 'DOCTOR' ? 'My OPD Queue' : 'OPD Queue & Wait-Time'}</span>
-        </Link>
-        <Link href={`/pharmacist?from=${role.toLowerCase()}`} className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
-          <Pill className="h-[18px] w-[18px] text-emerald-600" />
-          <span>{role === 'PATIENT' ? 'Upload Prescription' : role === 'DOCTOR' ? 'Write & Check Rx' : 'SafeRx Pharmacy Desk'}</span>
-        </Link>
       </nav>
 
       <div className="border-t border-zinc-100 p-3">

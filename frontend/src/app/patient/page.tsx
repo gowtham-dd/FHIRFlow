@@ -4,14 +4,16 @@ import React, { useCallback, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
 import {
   Bell, CalendarDays, CheckCircle2, Clock, Globe, HeartPulse, Home, IndianRupee, Phone, PhoneIncoming,
-  ShieldCheck, Sparkles, Stethoscope, Ticket, Wallet,
+  Pill, ShieldCheck, Sparkles, Stethoscope, Ticket, Wallet,
 } from 'lucide-react';
 import AppShell, { NavItem } from '@/components/AppShell';
 import AgenticStudio from '@/components/AgenticStudio';
 import LiveVoiceCall from '@/components/LiveVoiceCall';
+import OpdWorkspace from '@/components/OpdWorkspace';
 import PatientCalendarWidget from '@/components/PatientCalendarWidget';
 import PatientInsuranceWidget from '@/components/PatientInsuranceWidget';
 import PatientVisitHub from '@/components/fhirflow/PatientVisitHub';
+import SafeRxWorkspace from '@/components/SafeRxWorkspace';
 import { getStoredUser } from '@/lib/auth';
 import { Button, Card, CardHeader, EmptyState, PageHeader, StatusBadge, inputClass } from '@/components/ui';
 import {
@@ -20,7 +22,7 @@ import {
 } from '@/lib/api';
 import { PATIENT_TRANSLATIONS, PatientLang } from '@/lib/i18n/patient_translations';
 
-type Section = 'today' | 'studio' | 'home' | 'visits' | 'coverage';
+type Section = 'today' | 'opd_queue' | 'rx' | 'studio' | 'home' | 'visits' | 'coverage';
 const DEFAULT_PATIENT_ID = 'pat001';
 
 const DEFAULT_PROFILE: PatientProfile = {
@@ -79,6 +81,8 @@ export default function PatientPage() {
 
   const nav: NavItem<Section>[] = [
     { id: 'today', label: "Today's visit", icon: Ticket, hint: 'Token, record access and prescriptions' },
+    { id: 'opd_queue', label: 'My OPD Wait Time', icon: Clock, hint: 'Live token status and estimated wait time' },
+    { id: 'rx', label: 'Upload Prescription', icon: Pill, hint: 'Scan your prescription and check medicine safety' },
     { id: 'studio', label: 'Ask my care assistant', icon: Sparkles, hint: 'Questions about your care, costs or symptoms' },
     { id: 'home', label: 'Home', icon: Home, badge: notifications.length, hint: 'Your care at a glance' },
     { id: 'visits', label: 'My visits', icon: CalendarDays, hint: t.visitCalendarTitle },
@@ -117,6 +121,10 @@ export default function PatientPage() {
       )}
 
       {section === 'today' && <PatientVisitHub />}
+
+      {section === 'opd_queue' && <OpdWorkspace embedded forcedRole="PATIENT" />}
+
+      {section === 'rx' && <SafeRxWorkspace embedded forcedRole="PATIENT" />}
 
       {section === 'studio' && (
         <AgenticStudio
