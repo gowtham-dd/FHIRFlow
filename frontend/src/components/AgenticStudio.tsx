@@ -101,7 +101,7 @@ function AssistantTurn({ turn }: { turn: StudioTurn }) {
               className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] font-medium text-ai-700"
             >
               <Wrench className="h-3.5 w-3.5" />
-              {running ? 'Working…' : `Used ${steps.length} tool${steps.length > 1 ? 's' : ''}`}
+              {running ? 'Checking records…' : `Checked ${steps.length} record${steps.length > 1 ? 's' : ''}`}
               <ChevronDown className={cx('ml-auto h-4 w-4 transition', open && 'rotate-180')} />
             </button>
             {open && (
@@ -314,11 +314,11 @@ export default function AgenticStudio({
           <Sparkles className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-ink">Agentic Studio {codeMode ? '· Code Mode' : ''}</div>
+          <div className="text-sm font-semibold text-ink">Hospital Assistant {codeMode ? '· Quick Command' : ''}</div>
           <div className="text-xs text-zinc-500">
             {codeMode
-              ? 'Direct CRUD & Natural Command Execution across OPD, SafeRx, and Hospital Ops'
-              : `Gemini · ${toolCount === null ? 'loading tools…' : `${toolCount} hospital tools available to you`}`}
+              ? 'Run direct commands across OPD Queue, Prescriptions, and Hospital Operations'
+              : 'Ask in plain words to check records, schedules, or run hospital actions'}
           </div>
         </div>
         {role !== 'PATIENT' && (

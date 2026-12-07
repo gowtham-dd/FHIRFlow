@@ -43,6 +43,15 @@ class EtlSimulateRequest(BaseModel):
     batch_size: int = Field(8, ge=1, le=200)
 
 
+class TestSmsRequest(BaseModel):
+    phone: str
+    patient_name: str = "Aarav Sharma"
+    token_number: str = "CARD-105"
+    doctor_name: str = "Dr. Sarah Jenkins"
+    department: str = "Cardiology"
+    estimated_wait_mins: int = 15
+
+
 @router.get("/api/opd/queue")
 async def get_opd_queue(department: Optional[str] = None, user: dict = Depends(require_role(STAFF + ["PHARMACIST"]))):
     """Full hospital queue (names, statuses) for staff only."""
@@ -133,6 +142,28 @@ async def get_opd_notifications(limit: int = 12, user: dict = Depends(get_curren
     if user["role"] not in {"RECEPTIONIST", "DOCTOR", "ADMIN"}:
         raise HTTPException(status_code=403, detail="Not allowed")
     return {"notifications": opd_service.get_opd_notifications(tenant_of(user), limit)}
+
+
+@router.post("/api/opd/notifications/test-sms")
+async def send_test_opd_sms(
+    payload: TestSmsRequest,
+    user: dict = Depends(require_role(["RECEPTIONIST", "DOCTOR", "ADMIN", "PATIENT"])),
+):
+    """Send an OPD wait-time SMS via Twilio (falls back to DEMO_LOG if Twilio env vars are unset)."""
+    from services.notification_gateway import send_patient_alert
+
+    return send_patient_alert(
+        patient_id=user["sub"] if user["role"] == "PATIENT" else "pat001",
+        phone=payload.phone,
+        channel="SMS",
+        title=f"Hospital-OS · OPD Token {payload.token_number}",
+        message=(
+            f"Hello {payload.patient_name}, your OPD token {payload.token_number} with "
+            f"{payload.doctor_name} ({payload.department}) is confirmed. "
+            f"Estimated wait time: ~{payload.estimated_wait_mins} mins."
+        ),
+        action_required="Please arrive 10 minutes before your turn.",
+    )
 
 
 @router.get("/api/opd/model-card")

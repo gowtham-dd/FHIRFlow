@@ -1,7 +1,8 @@
 """
-Notification Gateway for PSID-01 (SMS / WhatsApp + In-App SQLite Fallback).
-Sends via Twilio REST API if TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN are configured;
-otherwise records in `patient_notifications` and logs for offline/demo reliability.
+Twilio SMS Notification Gateway for OPD Queue Updates.
+Sends real SMS via Twilio REST API when TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN,
+and TWILIO_FROM_NUMBER (or TWILIO_PHONE_NUMBER) are set in .env; otherwise logs
+to `patient_notifications` so demos remain reliable offline.
 """
 
 import logging
@@ -16,59 +17,83 @@ from config import get_db
 logger = logging.getLogger("notification_gateway")
 
 
+def _normalize_phone(phone: str) -> str:
+    p = (phone or "").strip()
+    if not p:
+        return ""
+    if p.startswith("+"):
+        return p
+    digits = "".join(ch for ch in p if ch.isdigit())
+    if len(digits) == 10:
+        return f"+91{digits}"
+    return f"+{digits}" if digits else p
+
+
 def send_patient_alert(
     patient_id: str,
     title: str,
     message: str,
     phone: Optional[str] = None,
-    channel: str = "WHATSAPP",
+    channel: str = "SMS",
     action_required: Optional[str] = None,
-    notif_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     notif_id = f"NTF-{uuid.uuid4().hex[:8].upper()}"
     conn = get_db()
     try:
-        # Ensure patient exists in patients table or insert lightweight record if needed
-        existing = conn.execute("SELECT id FROM patients WHERE id = ?", (patient_id,)).fetchone()
+        existing = conn.execute("SELECT id, phone FROM patients WHERE id = ?", (patient_id,)).fetchone()
+        if not phone and existing and existing["phone"]:
+            phone = existing["phone"]
         if existing:
             conn.execute(
                 """
                 INSERT INTO patient_notifications (id, patient_id, title, message, type, action_required)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (notif_id, patient_id, title, message, notif_type or f"OPD_{channel}", action_required or ""),
+                (notif_id, patient_id, title, message, f"OPD_{channel.upper()}", action_required or ""),
             )
             conn.commit()
     finally:
         conn.close()
 
     delivery_mode = "DEMO_LOG"
-    tw_sid = os.getenv("TWILIO_ACCOUNT_SID")
-    tw_tok = os.getenv("TWILIO_AUTH_TOKEN")
-    tw_from = os.getenv("TWILIO_FROM_NUMBER")
+    twilio_sid: Optional[str] = None
+    twilio_error: Optional[str] = None
 
-    if tw_sid and tw_tok and tw_from and phone:
+    tw_sid = (os.getenv("TWILIO_ACCOUNT_SID") or "").strip()
+    tw_tok = (os.getenv("TWILIO_AUTH_TOKEN") or "").strip()
+    tw_from = (os.getenv("TWILIO_FROM_NUMBER") or os.getenv("TWILIO_PHONE_NUMBER") or "").strip()
+    target_phone = _normalize_phone(phone or os.getenv("TWILIO_DEFAULT_TO_NUMBER", ""))
+
+    if tw_sid and tw_tok and tw_from and target_phone:
         try:
-            to_addr = f"whatsapp:{phone}" if channel.upper() == "WHATSAPP" and not phone.startswith("whatsapp:") else phone
+            to_addr = f"whatsapp:{target_phone}" if channel.upper() == "WHATSAPP" and not target_phone.startswith("whatsapp:") else target_phone
             from_addr = f"whatsapp:{tw_from}" if channel.upper() == "WHATSAPP" and not tw_from.startswith("whatsapp:") else tw_from
+            sms_body = f"{title}\n{message}" + (f"\nNote: {action_required}" if action_required else "")
             resp = httpx.post(
                 f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Messages.json",
-                data={"From": from_addr, "To": to_addr, "Body": f"{title}: {message}"},
+                data={"From": from_addr, "To": to_addr, "Body": sms_body},
                 auth=(tw_sid, tw_tok),
-                timeout=5.0,
+                timeout=8.0,
             )
             if resp.status_code in (200, 201):
                 delivery_mode = f"TWILIO_{channel.upper()}"
+                twilio_sid = resp.json().get("sid")
+            else:
+                twilio_error = f"Twilio HTTP {resp.status_code}: {resp.text[:200]}"
+                logger.warning(twilio_error)
         except Exception as exc:
+            twilio_error = str(exc)
             logger.warning(f"Twilio dispatch fell back to local log: {exc}")
 
-    logger.info(f"📲 [{delivery_mode}] To {patient_id} ({phone or 'no-phone'}): {title} — {message}")
+    logger.info(f"📲 [{delivery_mode}] To {patient_id} ({target_phone or 'no-phone'}): {title} — {message}")
     return {
         "notification_id": notif_id,
         "patient_id": patient_id,
+        "phone": target_phone,
         "channel": channel.upper(),
         "delivery_mode": delivery_mode,
+        "twilio_sid": twilio_sid,
+        "twilio_error": twilio_error,
         "title": title,
         "message": message,
     }
-

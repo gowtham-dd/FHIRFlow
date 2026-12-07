@@ -329,6 +329,61 @@ def _summarise(data: Any) -> str:
     return str(data)[:160]
 
 
+def _format_steps_markdown(steps: List[Dict[str, Any]]) -> str:
+    """Format tool outputs into a clear, human-readable Markdown final result."""
+    lines: List[str] = []
+    for s in steps:
+        tool = s.get("tool", "")
+        res = s.get("result") or {}
+        if not res.get("ok"):
+            lines.append(f"- **{tool}**: {res.get('error') or res.get('data', {}).get('detail', 'Request failed')}")
+            continue
+        data = res.get("data")
+        if isinstance(data, dict):
+            if "beds" in data or "available_beds" in data:
+                lines.append(
+                    f"- **Hospital Capacity:** {data.get('available_beds', data.get('beds', '?'))} beds available, "
+                    f"{data.get('available_ots', data.get('ots', '?'))} operating theatres free."
+                )
+            elif "ot_requests" in data:
+                reqs = data["ot_requests"]
+                lines.append(f"- **OT Requests:** {len(reqs)} request(s) found.")
+            elif "tokens" in data and "doctors" in data:
+                waiting = [t for t in data["tokens"] if t.get("status") == "WAITING"]
+                lines.append(f"- **OPD Queue:** {len(waiting)} patient(s) waiting across {len(data['doctors'])} doctor(s).")
+                for t in waiting[:4]:
+                    lines.append(f"  - `{t.get('token_number')}` · {t.get('patient_name')} → {t.get('doctor_id')} (~{t.get('predicted_wait_mins')} mins)")
+            elif "queue" in data:
+                q = data["queue"]
+                lines.append(f"- **Prescriptions:** {len(q)} prescription(s) in queue.")
+                for rx in q[:4]:
+                    lines.append(f"  - `{rx.get('id')}` · Patient {rx.get('patient_id')} · **{rx.get('status')}**")
+            elif "medicines" in data:
+                meds = data["medicines"]
+                lines.append(f"- **Medicine Catalogue:** {len(meds)} matching verified medicine(s).")
+            elif "total_claims" in data:
+                lines.append(
+                    f"- **Claims Summary:** {data.get('total_claims', 0)} total · "
+                    f"{data.get('approved', 0)} approved · {data.get('rejected', 0)} rejected · "
+                    f"{data.get('open_tickets', 0)} open tickets."
+                )
+            elif "claims" in data:
+                lines.append(f"- **Claims:** {len(data['claims'])} recent claim(s).")
+            elif "doctors" in data:
+                lines.append(f"- **Doctors:** {len(data['doctors'])} doctor(s) on roster.")
+            elif "patients" in data:
+                lines.append(f"- **Patients:** {len(data['patients'])} registered patient(s).")
+            elif "token_number" in data:
+                lines.append(f"- **OPD Token Issued:** `{data.get('token_number')}` for {data.get('patient_name')} (Est. wait: ~{data.get('predicted_wait_mins')} mins).")
+            elif "rebalanced_count" in data:
+                lines.append(f"- **Rebalancing:** {data.get('rebalanced_count', 0)} patient(s) moved to reduce wait time.")
+            else:
+                lines.append(f"- **{tool}:** {_summarise(data)}")
+        else:
+            lines.append(f"- **{tool}:** {_summarise(data)}")
+    return "\n".join(lines) if lines else "Done."
+
+
 def _sse(obj: Dict[str, Any]) -> str:
     return f"data: {json.dumps(obj, default=str)}\n\n"
 
@@ -364,25 +419,29 @@ async def run_studio(role: str, history: List[Dict[str, str]], message: str,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
 
+    last_step_records: List[Dict[str, Any]] = []
     for step in range(MAX_STEPS):
         try:
             resp = await client.aio.models.generate_content(model=GEMINI_MODEL, contents=contents, config=config)
         except Exception as e:
             logger.exception("Studio Gemini call failed")
-            yield _sse({"type": "error", "message": f"Gemini request failed: {e}"})
+            yield _sse({"type": "error", "message": f"Assistant request failed: {e}"})
             return
 
         cand = resp.candidates[0] if resp.candidates else None
         if not cand or not cand.content:
-            yield _sse({"type": "message", "text": "I couldn't produce an answer for that. Try rephrasing?"})
+            fallback_txt = _format_steps_markdown(last_step_records) if last_step_records else "I couldn't produce an answer for that. Try rephrasing?"
+            yield _sse({"type": "message", "text": fallback_txt})
             yield _sse({"type": "done"})
             return
 
         contents.append(cand.content)
         calls = [p.function_call for p in (cand.content.parts or []) if p.function_call]
         if not calls:
-            text = "".join(p.text for p in (cand.content.parts or []) if p.text and not getattr(p, "thought", False))
-            yield _sse({"type": "message", "text": text.strip() or "Done."})
+            text = "".join(p.text for p in (cand.content.parts or []) if p.text and not getattr(p, "thought", False)).strip()
+            if not text and last_step_records:
+                text = _format_steps_markdown(last_step_records)
+            yield _sse({"type": "message", "text": text or "Done."})
             yield _sse({"type": "done"})
             return
 
@@ -406,6 +465,7 @@ async def run_studio(role: str, history: List[Dict[str, str]], message: str,
         results = await asyncio.gather(*[_run_one(it) for it in valid_calls])
         response_parts = []
         for fc, result in results:
+            last_step_records.append({"tool": fc.name, "result": result})
             yield _sse({"type": "tool_result", "tool": fc.name, "ok": result.get("ok", False),
                         "preview": _summarise(result.get("data", result.get("error")))})
             payload = json.dumps(result, default=str)
@@ -533,8 +593,8 @@ async def execute_code_mode(command: str, role: str = "ADMIN", ctx: Optional[Dic
             {"tool": tn, "method": tl.method, "path": tl.path, "args": ta, "writes": tl.writes, "result": res}
             for (tn, ta, tl), res in zip(valid_tools, results)
         ]
-        summary = " | ".join(f"`{s['tool']}`: {_summarise(s['result'].get('data', s['result'].get('error')))}" for s in steps)
-        return {"ok": True, "mode": "CODE_DISPATCH", "steps": steps, "reply": summary or "Executed."}
+        summary = _format_steps_markdown(steps)
+        return {"ok": True, "mode": "CODE_DISPATCH", "steps": steps, "reply": summary}
 
     # 3. Complex natural-language execution via fast Gemini Studio (15s timeout guard)
     steps_out: List[Dict[str, Any]] = []

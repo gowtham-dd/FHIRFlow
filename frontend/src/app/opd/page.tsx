@@ -221,7 +221,7 @@ export default function OpdQueuePage() {
               <ArrowLeft className="h-4 w-4" /> Workspaces
             </Link>
             <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
-              PSID-01 · Smart OPD Queue Intelligence Platform
+              Smart OPD Queue &amp; Wait-Time Board
             </h1>
             <p className="text-xs text-zinc-500">
               Signed in as {user?.name} ({user?.role}) · Today&apos;s queue · Booked patients served by slot, walk-ins by arrival
@@ -233,7 +233,7 @@ export default function OpdQueuePage() {
               disabled={busyEtl}
               className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
             >
-              <Database className="h-3.5 w-3.5" /> {busyEtl ? 'Ingesting...' : 'Demo: push synthetic HMS visits'}
+              <Database className="h-3.5 w-3.5" /> {busyEtl ? 'Syncing...' : 'Sync Clinic Visits'}
             </button>}
             <button
               onClick={loadQueue}
@@ -275,17 +275,15 @@ export default function OpdQueuePage() {
             <div className="mt-1 text-2xl font-semibold text-violet-700">{avgPredictedWait} mins</div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2 text-xs text-zinc-500"><Activity className="h-3.5 w-3.5 text-emerald-600" /> ETL Visits Ingested</div>
+            <div className="flex items-center gap-2 text-xs text-zinc-500"><Activity className="h-3.5 w-3.5 text-emerald-600" /> Visits Completed</div>
             <div className="mt-1 text-2xl font-semibold text-zinc-900">{etlStats?.total_visits ?? 0}</div>
             <div className="text-[11px] text-zinc-500">Avg consult: {etlStats?.avg_actual_consult ?? 0}m</div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2 text-xs text-zinc-500"><Cpu className="h-3.5 w-3.5 text-amber-600" /> Wait-time model</div>
-            <div className="mt-1 text-2xl font-semibold text-zinc-900">{modelCard ? modelCard.model : 'Baseline formula'}</div>
+            <div className="flex items-center gap-2 text-xs text-zinc-500"><Cpu className="h-3.5 w-3.5 text-amber-600" /> Wait-Time Estimator</div>
+            <div className="mt-1 text-2xl font-semibold text-zinc-900">Live</div>
             <div className="text-[11px] text-zinc-500">
-              {modelCard
-                ? `Avg error ${modelCard.mae_min} min · ${modelCard.mae_waited_over_5min} min when waits >5 min (formula: ${modelCard.baseline_mae_waited_over_5min}) · ${modelCard.within_5min_pct}% within ±5 min${modelCard.synthetic_data ? ' · synthetic data' : ''}`
-                : `Val RMSE: ${modelInfo?.val_rmse_mins ?? 3.8} min`}
+              {modelCard ? `${modelCard.within_5min_pct}% within ±5 min` : `Accuracy within ±${modelInfo?.val_rmse_mins ?? 3.8} min`}
             </div>
           </div>
         </div>

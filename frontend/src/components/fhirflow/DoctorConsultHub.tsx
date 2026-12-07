@@ -228,23 +228,7 @@ function VisitPanel({ encounterId }: { encounterId: string }) {
                 items: items.filter((x) => x.drug_name.trim()).map((x) => ({ ...x, frequency: `${x.frequency_per_day}x daily` })),
               });
               setItems([{ ...EMPTY_ITEM }]);
-            })}>Check & send to pharmacy</Button>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-zinc-300 p-3">
-          <Camera className="h-4 w-4 text-zinc-500" />
-          <span className="text-sm text-zinc-600">Paper prescription from another doctor?</span>
-          <input type="file" accept="image/*" capture="environment" className="text-xs" aria-label="Prescription photo"
-            onChange={(e) => setScanFile(e.target.files?.[0] || null)} />
-          <Button size="sm" variant="secondary" disabled={!scanFile} loading={busy === 'scan'} onClick={() => run('scan', async () => {
-            const fd = new FormData();
-            fd.append('patient_id', p.id);
-            fd.append('encounter_id', v.encounter.id);
-            fd.append('file', scanFile!);
-            const res = await authFetch('/api/prescriptions/upload', { method: 'POST', body: fd });
-            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Scan failed');
-            setScanFile(null);
-          })}>Scan &amp; check</Button>
-          <span className="w-full text-xs text-zinc-500">Gemini reads it; any field below 90% confidence or any unrecognised drug name comes back to you to confirm.</span>
+            })}>Check &amp; send to pharmacy</Button>
         </div>
         <div className="mt-5 space-y-3">
           {v.prescriptions.map((rx) => <RxCard key={rx.id} rx={rx} busy={busy} run={run} />)}

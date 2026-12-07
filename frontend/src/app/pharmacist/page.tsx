@@ -222,6 +222,67 @@ export default function SafeRxPharmacistPage() {
     }
   };
 
+  // Doctor / Pharmacist multi-medicine prescription builder
+  const [rxLines, setRxLines] = useState([
+    { drug_name: 'Dolo', strength: '650 mg', frequency_per_day: 2, duration_days: 3, confidence: 0.96 },
+  ]);
+
+  const addRxLine = () => {
+    setRxLines((prev) => [
+      ...prev,
+      { drug_name: '', strength: '', frequency_per_day: 2, duration_days: 5, confidence: 0.98 },
+    ]);
+  };
+
+  const updateRxLine = (idx: number, field: string, value: string | number) => {
+    setRxLines((prev) => prev.map((line, i) => (i === idx ? { ...line, [field]: value } : line)));
+  };
+
+  const removeRxLine = (idx: number) => {
+    setRxLines((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  };
+
+  const handleMultiRxSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validLines = rxLines.filter((l) => l.drug_name.trim());
+    if (validLines.length === 0) return;
+    const res = await authFetch('/api/prescriptions/digitize', {
+      method: 'POST',
+      body: JSON.stringify({
+        patient_id: patientId,
+        prescriber_id: user?.role === 'DOCTOR' ? user.user_id : prescriberId,
+        extra_allergies: allergies.split(',').map((s) => s.trim()).filter(Boolean),
+        extra_current_meds: currentMeds.split(',').map((s) => s.trim()).filter(Boolean),
+        items: validLines.map((l) => ({
+          raw_text: `${l.drug_name} ${l.strength}`,
+          drug_name: l.drug_name,
+          strength: l.strength,
+          formulation: 'Tablet',
+          dose: '1 tablet',
+          route: 'oral',
+          frequency: `${l.frequency_per_day}x daily`,
+          frequency_per_day: Number(l.frequency_per_day),
+          duration_days: Number(l.duration_days),
+          confidence: {
+            drug_name: 0.98,
+            strength: 0.96,
+            dose: 0.96,
+            route: 0.98,
+            frequency: Number(l.confidence),
+            duration: 0.96,
+          },
+        })),
+      }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setMsg(`Prescription ${d.id} checked -> ${d.status} (${d.safety_flags.length} safety note(s)).`);
+      await loadAll();
+    } else {
+      setMsg(d.detail || 'Could not submit prescription');
+    }
+  };
+
   const startEditRx = (rx: RxQueueItem) => {
     if (editingRxId === rx.id) {
       setEditingRxId(null);
@@ -343,10 +404,10 @@ export default function SafeRxPharmacistPage() {
               <ArrowLeft className="h-4 w-4" /> Workspaces
             </Link>
             <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
-              PSID-02 · SafeRx Prescription Digitizer &amp; Medicine Knowledge Base
+              Prescription Safety &amp; Pharmacy Desk
             </h1>
             <p className="text-xs text-zinc-500">
-              Active User: <strong className="text-zinc-900">{user?.name} ({user?.role})</strong> · Patient context from the shared registry · 90% per-field gate · strict sign-off
+              Active User: <strong className="text-zinc-900">{user?.name} ({user?.role})</strong> · Patient allergies, dosage &amp; interaction checks
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -356,85 +417,123 @@ export default function SafeRxPharmacistPage() {
             <button onClick={() => switchRole('doc001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'DOCTOR' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white hover:bg-zinc-100'}`}>
               Doctor (doc001)
             </button>
+            <button onClick={() => switchRole('pat001')} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${user?.role === 'PATIENT' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white hover:bg-zinc-100'}`}>
+              Patient (pat001)
+            </button>
           </div>
         </div>
 
         {msg && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">{msg}</div>}
 
-        {/* Clean Tabs */}
+        {/* Clean Tabs (Patients do not see full Medicine Catalogue or technical provenance) */}
         <div className="flex gap-2 border-b border-zinc-200 pb-2 text-sm">
           <button onClick={() => setTab('queue')} className={`rounded-lg px-3 py-1.5 font-medium ${tab === 'queue' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-white'}`}>
-            Rx Pipeline &amp; Review ({queue.length})
+            {user?.role === 'PATIENT' ? `My Prescriptions (${queue.length})` : `Prescriptions & Review (${queue.length})`}
           </button>
-          <button onClick={() => setTab('catalogue')} className={`rounded-lg px-3 py-1.5 font-medium ${tab === 'catalogue' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-white'}`}>
-            Universal Medicine KB ({medicines.length}) · Pending ({pendingMeds.length})
-          </button>
-          <button onClick={() => setTab('fhir')} className={`rounded-lg px-3 py-1.5 font-medium ${tab === 'fhir' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-white'}`}>
-            FHIR R4 &amp; Provenance
-          </button>
+          {user?.role !== 'PATIENT' && (
+            <>
+              <button onClick={() => setTab('catalogue')} className={`rounded-lg px-3 py-1.5 font-medium ${tab === 'catalogue' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-white'}`}>
+                Medicine Catalogue ({medicines.length}) · Pending ({pendingMeds.length})
+              </button>
+              <button onClick={() => setTab('fhir')} className={`rounded-lg px-3 py-1.5 font-medium ${tab === 'fhir' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-white'}`}>
+                Digital Record Details
+              </button>
+            </>
+          )}
         </div>
 
         {tab === 'queue' && (
           <div className="space-y-6">
-            {/* Input Row: Image Upload + Structured Simulator */}
+            {/* Role-specific Input Row */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-              <form onSubmit={handleImageUpload} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
-                <div className="flex items-center gap-2 font-semibold text-zinc-900">
-                  <Upload className="h-4 w-4 text-emerald-600" /> Upload Rx Image (Gemini)
-                </div>
-                <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded-lg border px-2 py-1.5 text-xs" aria-label="Patient">
-                  {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
-                </select>
-                {user?.role === 'PHARMACIST' && (
-                  <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescribing doctor ID (on the paper Rx)" className="w-full rounded-lg border px-2 py-1.5 text-xs" />
-                )}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setRxFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={!rxFile || uploading}
-                  className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  {uploading ? 'Extracting with Gemini...' : 'Extract & Run Safety Graph'}
-                </button>
-              </form>
-
-              <form data-tour="rx-tester" onSubmit={handleStructuredRun} className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-zinc-900 text-sm">Test Per-Field 90% Gate &amp; Safety Rules</span>
-                  <div className="flex gap-1.5 text-[11px]">
-                    <button type="button" onClick={() => { setPatientId('pat001'); setDrugName('Dolo'); setStrength('650 mg'); setFreqConf(0.67); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">67% Freq</button>
-                    <button type="button" onClick={() => { setPatientId('pat002'); setDrugName('Ecosprin'); setStrength('150 mg'); setFreqConf(0.95); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">Mary (on Warfarin) + Aspirin</button>
-                    <button type="button" onClick={() => { setPatientId('pat001'); setDrugName('Augmentin 625 Duo'); setStrength('625 mg'); setFreqConf(0.96); }} className="rounded border px-2 py-0.5 hover:bg-zinc-100">Robert (Penicillin allergy) + Augmentin</button>
+              {/* Patient & Pharmacist can upload a handwritten prescription image; Doctor writes prescriptions instead */}
+              {user?.role !== 'DOCTOR' && (
+                <form onSubmit={handleImageUpload} className={`${user?.role === 'PATIENT' ? 'lg:col-span-3' : ''} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3`}>
+                  <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                    <Upload className="h-4 w-4 text-emerald-600" /> Upload Handwritten Prescription Photo
                   </div>
-                </div>
-                {(() => {
-                  const p = patients.find((x) => x.id === patientId);
-                  return (
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="rounded-lg border px-2 py-1.5" aria-label="Patient">
-                        {patients.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.id})</option>)}
-                      </select>
-                      {p && <span className="text-zinc-600">Registry: age {p.age ?? '—'} · {p.weight_kg ?? 'no weight'} kg · allergies {p.allergies.join(', ') || 'none'} · meds {p.current_meds.join(', ') || 'none'}</span>}
-                      {user?.role === 'PHARMACIST' && <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescriber ID" className="w-28 rounded-lg border px-2 py-1.5" />}
+                  <p className="text-xs text-zinc-500">
+                    Upload a clear photo of your prescription. Our system checks interactions, allergies, and safe dosages before dispensing.
+                  </p>
+                  {user?.role !== 'PATIENT' && (
+                    <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded-lg border px-2 py-1.5 text-xs" aria-label="Patient">
+                      {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
+                    </select>
+                  )}
+                  {(user?.role === 'PHARMACIST' || user?.role === 'PATIENT') && (
+                    <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescribing Doctor ID (e.g. doc001)" className="w-full rounded-lg border px-2 py-1.5 text-xs" />
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setRxFile(e.target.files?.[0] || null)}
+                    className="w-full text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!rxFile || uploading}
+                    className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {uploading ? 'Reading prescription...' : 'Upload & Check Safety'}
+                  </button>
+                </form>
+              )}
+
+              {/* Doctor & Pharmacist Digital Prescription Builder (with + Add Medicine & + New Medicine) */}
+              {user?.role !== 'PATIENT' && (
+                <form data-tour="rx-tester" onSubmit={handleMultiRxSubmit} className={`${user?.role === 'DOCTOR' ? 'lg:col-span-3' : 'lg:col-span-2'} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-zinc-900 text-sm">
+                      {user?.role === 'DOCTOR' ? 'Write New Prescription' : 'New Prescription & Safety Check'}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      <button type="button" onClick={addRxLine} className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 font-medium text-sky-700 hover:bg-sky-100">
+                        + Add Medicine
+                      </button>
+                      <button type="button" onClick={() => setTab('catalogue')} className="rounded-lg border px-2.5 py-1 font-medium text-zinc-700 hover:bg-zinc-100">
+                        + Suggest New Medicine
+                      </button>
                     </div>
-                  );
-                })()}
-                <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-                  <input value={drugName} onChange={(e) => setDrugName(e.target.value)} placeholder="Brand" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input value={strength} onChange={(e) => setStrength(e.target.value)} placeholder="Strength" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input type="number" step="0.01" min="0" max="1" value={freqConf} onChange={(e) => setFreqConf(Number(e.target.value))} title="Frequency Confidence" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input value={allergies} onChange={(e) => setAllergies(e.target.value)} placeholder="Extra allergies (not in registry)" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                  <input value={currentMeds} onChange={(e) => setCurrentMeds(e.target.value)} placeholder="Extra current meds" className="rounded-lg border px-2.5 py-1.5 text-xs" />
-                </div>
-                <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700">
-                  Run LangGraph Safety Pipeline
-                </button>
-              </form>
+                  </div>
+                  {(() => {
+                    const p = patients.find((x) => x.id === patientId);
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <select value={patientId} onChange={(e) => setPatientId(e.target.value)} className="rounded-lg border px-2 py-1.5" aria-label="Patient">
+                          {patients.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.id})</option>)}
+                        </select>
+                        {p && <span className="text-zinc-600">Age {p.age ?? '—'} · {p.weight_kg ?? 'no weight'} kg · Allergies: {p.allergies.join(', ') || 'none'} · Current meds: {p.current_meds.join(', ') || 'none'}</span>}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="space-y-2">
+                    {rxLines.map((line, idx) => (
+                      <div key={idx} className="grid grid-cols-2 gap-2 md:grid-cols-6 items-center">
+                        <input value={line.drug_name} onChange={(e) => updateRxLine(idx, 'drug_name', e.target.value)} placeholder="Medicine / Brand" className="col-span-2 rounded-lg border px-2.5 py-1.5 text-xs" required />
+                        <input value={line.strength} onChange={(e) => updateRxLine(idx, 'strength', e.target.value)} placeholder="Strength (e.g. 650 mg)" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                        <input type="number" min={1} value={line.frequency_per_day} onChange={(e) => updateRxLine(idx, 'frequency_per_day', Number(e.target.value))} placeholder="Times/day" title="Times per day" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                        <input type="number" min={1} value={line.duration_days} onChange={(e) => updateRxLine(idx, 'duration_days', Number(e.target.value))} placeholder="Days" title="Duration (days)" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                        <div className="flex items-center gap-1">
+                          {rxLines.length > 1 && (
+                            <button type="button" onClick={() => removeRxLine(idx)} className="rounded border px-2 py-1 text-[11px] text-rose-600 hover:bg-rose-50">
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                    <input value={allergies} onChange={(e) => setAllergies(e.target.value)} placeholder="Additional allergies (optional)" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                    <input value={currentMeds} onChange={(e) => setCurrentMeds(e.target.value)} placeholder="Additional current medicines (optional)" className="rounded-lg border px-2.5 py-1.5 text-xs" />
+                  </div>
+                  <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700">
+                    Check Safety &amp; Send Prescription
+                  </button>
+                </form>
+              )}
             </div>
 
             {scanner && (
