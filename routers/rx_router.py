@@ -114,13 +114,23 @@ async def upload_rx_image(
     if len(raw_bytes) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File larger than 15 MB")
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
-    with http_errors():
-        return rx_safety.run_saferx_pipeline(
-            patient_id=patient_id, prescriber_id=prescriber, tenant_id=tenant_of(user), uploaded_by=user["sub"],
-            encounter_id=encounter_id or None, weight_override_kg=weight_kg,
-            extra_allergies=split(extra_allergies), extra_current_meds=split(extra_current_meds),
-            image_bytes=raw_bytes, mime_type=file.content_type or "image/png", image_path=file.filename, notes_text=notes_text,
-        )
+    try:
+        with http_errors():
+            return rx_safety.run_saferx_pipeline(
+                patient_id=patient_id, prescriber_id=prescriber, tenant_id=tenant_of(user), uploaded_by=user["sub"],
+                encounter_id=encounter_id or None, weight_override_kg=weight_kg,
+                extra_allergies=split(extra_allergies), extra_current_meds=split(extra_current_meds),
+                image_bytes=raw_bytes, mime_type=file.content_type or "image/png", image_path=file.filename,
+                notes_text=notes_text,
+            )
+    except rx_safety.ScannerUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/api/saferx/scanner-metrics")
+async def scanner_metrics(user: dict = Depends(require_role(["PHARMACIST", "ADMIN", "DOCTOR"]))):
+    """Scanner accuracy measured from human corrections, per field, split by the 90% gate."""
+    return rx_safety.scanner_metrics(tenant_of(user))
 
 
 @router.get("/api/prescriptions")

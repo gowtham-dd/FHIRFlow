@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from config import LOCAL_TZ, OPD_REBALANCE_DELAY_MINS, get_db, local_now, local_today
 import events
 import registry
-from services import encounter_service, patient_registry
+from services import encounter_service, patient_registry, wait_model
 from services.notification_gateway import send_patient_alert
 
 BOOKED_GRACE_MINS = 15
@@ -32,7 +32,7 @@ VALID_TRANSITIONS = {
 
 
 # ---------------------------------------------------------------------------
-# ML Wait-Time Prediction Stub (Drop-in Interface for Real scikit-learn/XGBoost)
+# Wait-time prediction: trained model (services/wait_model.py) with formula fallback
 # ---------------------------------------------------------------------------
 def predict_wait_minutes(
     booked_ahead: int,
@@ -40,11 +40,36 @@ def predict_wait_minutes(
     avg_consult_mins: float = 10.0,
     doctor_delay_mins: int = 0,
     hour_of_day: Optional[int] = None,
+    doctor_busy: bool = False,
+    current_remaining_mins: float = 0.0,
 ) -> int:
     """
-    ML Model Stub for wait-time prediction.
-    Replace this body with a trained scikit-learn/XGBoost regressor when wired.
+    Minutes until consultation starts for a patient in ONE doctor's queue.
+    = max(model estimate for the people ahead, time left for the patient now with the doctor)
+      + the doctor's reported delay.
+    The model is trained offline by ml/train_wait_model.py (see models/wait_model_card.json).
     """
+    learned = wait_model.predict(booked_ahead + walkin_ahead, avg_consult_mins, doctor_busy, hour=hour_of_day)
+    if learned is not None:
+        est = max(learned[0], float(current_remaining_mins))
+        return max(0, int(round(est + float(doctor_delay_mins))))
+    return baseline_wait_minutes(booked_ahead, walkin_ahead, avg_consult_mins,
+                                 int(round(doctor_delay_mins + current_remaining_mins)), hour_of_day)
+
+
+def wait_model_source() -> str:
+    c = wait_model.card()
+    return c["version"] if c else "baseline_formula"
+
+
+def baseline_wait_minutes(
+    booked_ahead: int,
+    walkin_ahead: int,
+    avg_consult_mins: float = 10.0,
+    doctor_delay_mins: int = 0,
+    hour_of_day: Optional[int] = None,
+) -> int:
+    """Original hand-written formula (fallback when no trained model is available)."""
     hr = hour_of_day if hour_of_day is not None else datetime.now().hour
     peak_buffer = 4.0 if 10 <= hr <= 13 else 0.0
     estimated = (
@@ -119,11 +144,23 @@ def ensure_opd_doctors_seeded() -> None:
                 "UPDATE doctor_opd_state SET doctor_name = COALESCE(doctor_name, ?), tenant_id = COALESCE(tenant_id, 'hosp_a') WHERE doctor_id = ?",
                 (name, doc_id),
             )
-        if conn.execute("SELECT COUNT(*) FROM opd_model_versions").fetchone()[0] == 0:
+        card = wait_model.card()
+        if card:
+            m = card["test_metrics"][card["model"]]
+            exists = conn.execute("SELECT 1 FROM opd_model_versions WHERE version = ?", (card["version"],)).fetchone()
+            if not exists:
+                conn.execute("UPDATE opd_model_versions SET status = 'ARCHIVED' WHERE status = 'ACTIVE'")
+                conn.execute(
+                    "INSERT INTO opd_model_versions (version, model_type, training_rows, val_rmse_mins, status, notes) "
+                    "VALUES (?, ?, ?, ?, 'ACTIVE', ?)",
+                    (card["version"], card["model"], card["data"]["rows"], m["rmse_min"],
+                     f"MAE {m['mae_min']} min; MAE for waits >5 min {m['mae_waited_over_5min']}; {card['rolling_wins']}"),
+                )
+        elif conn.execute("SELECT COUNT(*) FROM opd_model_versions").fetchone()[0] == 0:
             conn.execute(
                 """
                 INSERT INTO opd_model_versions (version, model_type, training_rows, val_rmse_mins, status, notes)
-                VALUES ('v1.0-baseline', 'Deterministic baseline', 0, 3.8, 'ACTIVE', 'Baseline formula; replace with trained model')
+                VALUES ('v1.0-baseline', 'Deterministic baseline', 0, 3.8, 'ACTIVE', 'Baseline formula; no trained model file')
                 """
             )
         conn.commit()
@@ -166,7 +203,9 @@ def _recompute_doctor_wait_times(conn, doctor_id: str, queue_date: Optional[str]
             booked_ahead=booked_ahead,
             walkin_ahead=walkin_ahead,
             avg_consult_mins=avg,
-            doctor_delay_mins=int(round(float(doc["delay_mins"] or 0) + remaining_current)),
+            doctor_delay_mins=int(doc["delay_mins"] or 0),
+            doctor_busy=bool(current),
+            current_remaining_mins=remaining_current,
         )
         conn.execute("UPDATE opd_tokens SET predicted_wait_mins = ? WHERE id = ?", (pred, row["id"]))
         if row["visit_type"] == "BOOKED":
@@ -699,12 +738,25 @@ def get_live_queue(tenant_id: str, department: Optional[str] = None) -> Dict[str
     return {
         "queue_date": local_today(),
         "model_info": dict(active_model) if active_model else {"version": "v1.0-baseline", "val_rmse_mins": 3.8, "training_rows": 0},
+        "model_card": _card_summary(),
         "etl_stats": dict(etl_stats_row) if etl_stats_row else {"total_visits": 0, "avg_actual_wait": 0, "avg_actual_consult": 0},
         "doctors": [dict(d) for d in doctors],
         "tokens": tokens,
         "proposals": list_proposals(tenant_id),
         "recent_alerts": get_opd_notifications(tenant_id, limit=10),
     }
+
+
+def _card_summary() -> Optional[Dict[str, Any]]:
+    c = wait_model.card()
+    if not c:
+        return None
+    m = c["test_metrics"][c["model"]]
+    base = c["test_metrics"]["BaselineFormula"]
+    return {"version": c["version"], "model": c["model"], "synthetic_data": c["data"]["synthetic"],
+            "mae_min": m["mae_min"], "mae_waited_over_5min": m["mae_waited_over_5min"],
+            "within_5min_pct": m["within_5min_pct"], "baseline_mae_waited_over_5min": base["mae_waited_over_5min"],
+            "rolling_wins": c["rolling_wins"]}
 
 
 def get_doctor_queue(tenant_id: str, doctor_id: str) -> Dict[str, Any]:

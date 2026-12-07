@@ -4,7 +4,7 @@ FHIRFlow is a plug-in that a hospital adds to the system it already runs (its HM
 
 | | Problem | What FHIRFlow does |
 |---|---|---|
-| **PSID-01** | Long, unpredictable OPD waits | Daily smart queue, live wait on the patient's phone, staff-approved rebalancing when a doctor runs late |
+| **PSID-01** | Long, unpredictable OPD waits | Daily smart queue, wait time from a trained model on the patient's phone, staff-approved rebalancing when a doctor runs late |
 | **PSID-02** | Illegible, unsafe prescriptions | Gemini reads the prescription; deterministic rules check it against the patient's real allergies, medicines, age and weight; strict doctor → pharmacist sign-off |
 | **PSID-03** | Records stuck in paper files | The doctor asks, the patient approves which reports and for how long; every access is audited; FHIR R4 export |
 
@@ -52,6 +52,14 @@ All three modules share **one patient registry**, **one visit record**, **one co
 **Hospital plug-in**
 - HMS connector API (`/api/connector/v1`): patients, doctors, check-ins, visit history (JSON or CSV), live queue for display boards
 - Per-hospital API keys and module switches (OPD / CONSENT / SAFERX)
+
+## AI & ML
+
+| Component | What | Accuracy / status |
+|---|---|---|
+| Wait-time model | **Ridge regression**, chosen over RandomForest and gradient boosting by date-split evaluation | Error for patients who waited >5 min **3.85 min vs 5.87 for the old formula**; 94.8% within ±5 min. **Synthetic data.** [Model card](docs/wait_time_model.md) |
+| Prescription scanner | Gemini multimodal + validated output + 90% per-field gate + look-alike-name flag | Measured from human corrections (`/api/saferx/scanner-metrics`) and `scripts/eval_rx_scanner.py`; not yet measured on real photos. [Details](docs/rx_scanner.md) |
+| Report summaries | Gemini on PII-anonymized text, FTS5 search | Original file always viewable next to the summary |
 
 ## Google technologies
 
@@ -157,26 +165,33 @@ All paths are under `/api/connector/v1`. Module switches: `PUT /api/admin/module
 app.py                     FastAPI app, auth middleware, routers, startup seeding
 config.py  auth.py  registry.py          settings · JWT/roles · RBAC + audit chain
 routers/   records_router · opd_router · rx_router · clinical_router · connector_router · deps
-services/  patient_registry · encounter_service · consent_service · opd_service
+services/  patient_registry · encounter_service · consent_service · opd_service · wait_model
            rx_safety · medicine_kb · modules · notification_gateway · schema
 frontend/src/app/          patient · doctor · opd · records · pharmacist · admin · lab · login
 frontend/src/components/fhirflow/   PatientVisitHub · DoctorConsultHub
-tests/                     security & consent · SafeRx · OPD, visit & connector
-scripts/reset_demo_data.py
-docs/hospital-os-claims.md legacy claims / surgery / voice-agent modules
+ml/        generate_dataset.py (synthetic OPD data) · train_wait_model.py (train/compare/select)
+ml/data/   generated dataset (git-ignored)
+models/    wait_model.joblib + wait_model_card.json (active wait-time model)
+eval/rx_scanner/           labelled prescription photos for scripts/eval_rx_scanner.py
+scripts/   reset_demo_data.py · eval_rx_scanner.py
+tests/     security & consent · SafeRx · OPD, visit & connector · AI wiring
+docs/      wait_time_model.md · rx_scanner.md · hospital-os-claims.md (legacy) · pitch/ (deck + PDF)
 ```
+
+Files at the repository root besides `app.py`, `config.py`, `auth.py`, `registry.py` and `database.py` belong to the legacy Hospital-OS modules (see `docs/hospital-os-claims.md`); they are imported by `app.py`, so they stay where they are.
 
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest tests -q     # 13 tests
+.venv/Scripts/python -m pytest tests -q     # 19 tests
+.venv/Scripts/python ml/generate_dataset.py && .venv/Scripts/python ml/train_wait_model.py   # retrain the wait-time model
 ```
 
-They cover authentication and role denial, the consent request/approve/revoke flow, file access and the audit trail, registry-driven safety checks, the strict prescription workflow, queue priority and transitions, staff-approved rebalancing, visit linking, the connector and module switches.
+They cover authentication and role denial, the consent request/approve/revoke flow, file access and the audit trail, registry-driven safety checks, the strict prescription workflow, queue priority and transitions, staff-approved rebalancing, visit linking, the connector and module switches, the wait-time model (predictions grow with the queue, formula fallback), the look-alike drug-name flag, scanner output validation and correction-based scanner accuracy.
 
 ## Status
 
-A working prototype: the three modules are connected through one visit. Still pending: ABDM integration, diagnosis and lab orders inside the visit, WhatsApp consent replies, guardian consent, a trained wait-time model, a larger licensed medicine database, PostgreSQL and SSO. The prioritized list is in [IDEATION_DOC.md §11](IDEATION_DOC.md#11-pending-work).
+A working prototype: the three modules are connected through one visit. Still pending: ABDM integration, diagnosis and lab orders inside the visit, WhatsApp consent replies, guardian consent, retraining the wait model on real hospital data, measuring the scanner on real photos, a larger licensed medicine database, PostgreSQL and SSO. The prioritized list is in [IDEATION_DOC.md §11](IDEATION_DOC.md#11-pending-work).
 
 ## Also in this repository
 

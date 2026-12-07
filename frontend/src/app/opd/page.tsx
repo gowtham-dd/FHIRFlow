@@ -78,6 +78,7 @@ export default function OpdQueuePage() {
   const [doctors, setDoctors] = useState<DoctorState[]>([]);
   const [tokens, setTokens] = useState<TokenItem[]>([]);
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
+  const [modelCard, setModelCard] = useState<{ version: string; model: string; synthetic_data: boolean; mae_min: number; mae_waited_over_5min: number; within_5min_pct: number; baseline_mae_waited_over_5min: number } | null>(null);
   const [etlStats, setEtlStats] = useState<EtlStats | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -101,6 +102,7 @@ export default function OpdQueuePage() {
       setDoctors(d.doctors || []);
       setTokens(d.tokens || []);
       setModelInfo(d.model_info || null);
+      setModelCard(d.model_card || null);
       setEtlStats(d.etl_stats || null);
       setAlerts(d.recent_alerts || []);
       setProposals(d.proposals || []);
@@ -279,8 +281,12 @@ export default function OpdQueuePage() {
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
             <div className="flex items-center gap-2 text-xs text-zinc-500"><Cpu className="h-3.5 w-3.5 text-amber-600" /> Wait-time model</div>
-            <div className="mt-1 text-2xl font-semibold text-zinc-900">{modelInfo?.version ?? 'v1.0-baseline'}</div>
-            <div className="text-[11px] text-zinc-500">Val RMSE: {modelInfo?.val_rmse_mins ?? 3.8} mins</div>
+            <div className="mt-1 text-2xl font-semibold text-zinc-900">{modelCard ? modelCard.model : 'Baseline formula'}</div>
+            <div className="text-[11px] text-zinc-500">
+              {modelCard
+                ? `Avg error ${modelCard.mae_min} min · ${modelCard.mae_waited_over_5min} min when waits >5 min (formula: ${modelCard.baseline_mae_waited_over_5min}) · ${modelCard.within_5min_pct}% within ±5 min${modelCard.synthetic_data ? ' · synthetic data' : ''}`
+                : `Val RMSE: ${modelInfo?.val_rmse_mins ?? 3.8} min`}
+            </div>
           </div>
         </div>
 

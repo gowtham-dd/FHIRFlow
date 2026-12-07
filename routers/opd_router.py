@@ -135,6 +135,13 @@ async def get_opd_notifications(limit: int = 12, user: dict = Depends(get_curren
     return {"notifications": opd_service.get_opd_notifications(tenant_of(user), limit)}
 
 
+@router.get("/api/opd/model-card")
+async def model_card(user: dict = Depends(get_current_user)):
+    """Accuracy, data and selection reasons of the active wait-time model."""
+    from services import wait_model
+    return wait_model.card() or {"model": "baseline_formula", "note": "No trained model file found"}
+
+
 @router.post("/api/opd/predict-wait")
 async def predict_wait(payload: WaitPredictRequest):
     """Public what-if estimator (no patient data)."""
@@ -142,4 +149,4 @@ async def predict_wait(payload: WaitPredictRequest):
         booked_ahead=payload.booked_ahead, walkin_ahead=payload.walkin_ahead,
         avg_consult_mins=payload.avg_consult_mins, doctor_delay_mins=payload.doctor_delay_mins,
     )
-    return {"predicted_wait_mins": mins, "model_source": "baseline_formula"}
+    return {"predicted_wait_mins": mins, "model_source": opd_service.wait_model_source()}

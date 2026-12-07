@@ -378,12 +378,15 @@ def resolve_medicine_line(
         if _norm(r["brand_name"]) == q_name or _norm(r["generic_name"]) == q_name
     ]
 
+    fuzzy_from = None
     if not name_matches:
-        # Fuzzy fallback on brand/generic names
+        # Fuzzy fallback on brand/generic names. NEVER silent: look-alike drug names are a known
+        # error source, so the caller gets fuzzy_match=True and must ask the prescriber to confirm.
         all_names = {_norm(r["brand_name"]): r["brand_name"] for r in verified}
         all_names.update({_norm(r["generic_name"]): r["generic_name"] for r in verified})
         close = difflib.get_close_matches(q_name, list(all_names.keys()), n=1, cutoff=0.78)
         if close:
+            fuzzy_from = drug_name
             name_matches = [
                 dict(r)
                 for r in verified
@@ -429,9 +432,20 @@ def resolve_medicine_line(
         }
 
     chosen = exact[0]
+    if fuzzy_from:
+        return {
+            "resolved": True,
+            "ambiguous": False,
+            "fuzzy_match": True,
+            "match": chosen,
+            "alternatives": [],
+            "reason": f"'{fuzzy_from}' is not in the catalogue; closest name is '{chosen['brand_name']}' "
+                      f"({chosen['generic_name']}). Prescriber must confirm this is the intended drug.",
+        }
     return {
         "resolved": True,
         "ambiguous": False,
+        "fuzzy_match": False,
         "match": chosen,
         "alternatives": [],
         "reason": "Exact verified catalogue match",

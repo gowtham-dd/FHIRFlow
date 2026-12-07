@@ -1,0 +1,138 @@
+{
+  "version": "wait-ridge-202612071603",
+  "model": "Ridge",
+  "fallback_model": "Ridge",
+  "trained_at": "2026-12-07T16:03:24.473620+00:00",
+  "sklearn_version": "1.9.0",
+  "data": {
+    "file": "smart_queue_dataset.csv",
+    "queue": "hospital_opd",
+    "synthetic": true,
+    "rows": 40973,
+    "days": 313,
+    "train_period": [
+      "2025-01-01",
+      "2025-10-20"
+    ],
+    "test_period": [
+      "2025-10-20",
+      "2025-12-31"
+    ],
+    "wait_mean_min": 4.61,
+    "zero_wait_share": 0.61
+  },
+  "features": [
+    "ahead_per_server",
+    "busy_ratio",
+    "avg_service_recent",
+    "load",
+    "hour",
+    "weekday"
+  ],
+  "target": "minutes from arrival to service start",
+  "selection_metric": "MAE for patients who waited > 5 min (held-out later dates)",
+  "test_metrics": {
+    "BaselineFormula": {
+      "mae_min": 1.365,
+      "rmse_min": 3.577,
+      "r2": 0.8856,
+      "mae_waited_over_5min": 5.871,
+      "within_5min_pct": 91.97,
+      "within_10min_pct": 96.77
+    },
+    "Ridge": {
+      "mae_min": 1.215,
+      "rmse_min": 2.335,
+      "r2": 0.9513,
+      "mae_waited_over_5min": 3.854,
+      "within_5min_pct": 94.79,
+      "within_10min_pct": 98.83,
+      "fit_seconds": 0.02
+    },
+    "RandomForest": {
+      "mae_min": 1.148,
+      "rmse_min": 2.636,
+      "r2": 0.9379,
+      "mae_waited_over_5min": 4.182,
+      "within_5min_pct": 94.28,
+      "within_10min_pct": 98.25,
+      "fit_seconds": 1.72
+    },
+    "HistGradientBoosting": {
+      "mae_min": 1.189,
+      "rmse_min": 2.769,
+      "r2": 0.9315,
+      "mae_waited_over_5min": 4.366,
+      "within_5min_pct": 94.39,
+      "within_10min_pct": 97.96,
+      "fit_seconds": 3.49
+    }
+  },
+  "ranking": [
+    "Ridge",
+    "RandomForest",
+    "HistGradientBoosting"
+  ],
+  "rolling_validation": [
+    {
+      "test_period": [
+        "2025-07-02",
+        "2025-08-26"
+      ],
+      "Ridge": {
+        "mae_min": 1.524,
+        "mae_waited_over_5min": 4.227
+      },
+      "RandomForest": {
+        "mae_min": 1.687,
+        "mae_waited_over_5min": 5.208
+      },
+      "HistGradientBoosting": {
+        "mae_min": 1.664,
+        "mae_waited_over_5min": 5.164
+      }
+    },
+    {
+      "test_period": [
+        "2025-08-26",
+        "2025-10-20"
+      ],
+      "Ridge": {
+        "mae_min": 1.261,
+        "mae_waited_over_5min": 3.513
+      },
+      "RandomForest": {
+        "mae_min": 1.197,
+        "mae_waited_over_5min": 3.703
+      },
+      "HistGradientBoosting": {
+        "mae_min": 1.198,
+        "mae_waited_over_5min": 3.658
+      }
+    },
+    {
+      "test_period": [
+        "2025-10-20",
+        "2025-12-13"
+      ],
+      "Ridge": {
+        "mae_min": 1.28,
+        "mae_waited_over_5min": 3.899
+      },
+      "RandomForest": {
+        "mae_min": 1.212,
+        "mae_waited_over_5min": 4.202
+      },
+      "HistGradientBoosting": {
+        "mae_min": 1.26,
+        "mae_waited_over_5min": 4.404
+      }
+    }
+  ],
+  "rolling_wins": "Ridge best on 3 of 3 later periods",
+  "extrapolation_guard": {
+    "max_ahead_per_server": 7.0,
+    "max_load": 59.60595333334713,
+    "rule": "beyond the 99.5th percentile of training data the Ridge fallback is used"
+  }
+}

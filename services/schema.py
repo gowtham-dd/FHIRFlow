@@ -122,6 +122,21 @@ def apply(conn: sqlite3.Connection) -> None:
             PRIMARY KEY (tenant_id, module)
         )
     """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS rx_scanner_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rx_id TEXT NOT NULL,
+            item_index INTEGER NOT NULL,
+            field TEXT NOT NULL,
+            scanned_value TEXT,
+            corrected_value TEXT,
+            confidence REAL,
+            was_corrected INTEGER NOT NULL,
+            actor_id TEXT,
+            actor_role TEXT,
+            created_at TEXT
+        )
+    """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_tokens_day ON opd_tokens(tenant_id, queue_date, doctor_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_rx_patient ON prescriptions(patient_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_reports_patient ON patient_reports(patient_id)")

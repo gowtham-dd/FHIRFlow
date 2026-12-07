@@ -108,6 +108,7 @@ export default function SafeRxPharmacistPage() {
 
   // Inline OCR Item-Correction Editor state (keyed by rx.id)
   const [editingRxId, setEditingRxId] = useState<string | null>(null);
+  const [scanner, setScanner] = useState<{ scanned_prescriptions: number; reviewed_fields: number; has_data: boolean; per_field: Record<string, { reviewed: number; accuracy_pct: number | null; error_rate_when_confident_pct: number | null }> } | null>(null);
   const [draftItems, setDraftItems] = useState<RxLineItem[]>([]);
 
   const loadAll = async (q = medQuery) => {
@@ -120,6 +121,8 @@ export default function SafeRxPharmacistPage() {
       setQueue(d.prescriptions || []);
       if (!selectedFhir && d.prescriptions?.length) setSelectedFhir(d.prescriptions[0]);
     }
+    const smRes = await authFetch('/api/saferx/scanner-metrics');
+    if (smRes.ok) setScanner(await smRes.json());
     const ptRes = await authFetch('/api/registry/patients');
     if (ptRes.ok) setPatients((await ptRes.json()).patients || []);
     if (mRes.ok) {
@@ -433,6 +436,23 @@ export default function SafeRxPharmacistPage() {
                 </button>
               </form>
             </div>
+
+            {scanner && (
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 text-xs shadow-sm">
+                <div className="mb-2 font-semibold text-zinc-900">Scanner accuracy (measured from your corrections)</div>
+                {scanner.has_data ? (
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(scanner.per_field).map(([f, m]) => (
+                      <span key={f} className="rounded-lg bg-zinc-50 px-2 py-1">
+                        <b>{f}</b> {m.accuracy_pct ?? '–'}% ({m.reviewed}){m.error_rate_when_confident_pct ? ` · ${m.error_rate_when_confident_pct}% wrong when ≥90% sure` : ''}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-zinc-500">{scanner.scanned_prescriptions} scanned prescriptions so far; accuracy appears once scanned items are reviewed and corrected.</p>
+                )}
+              </div>
+            )}
 
             {/* Queue Cards */}
             <div className="space-y-4">

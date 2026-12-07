@@ -1,0 +1,9 @@
+[
+  {
+    "file": "rx_001.jpg",
+    "items": [
+      {"drug_name": "Dolo", "strength": "650 mg", "dose": "1 tablet", "route": "oral", "frequency_per_day": 3, "duration_days": 5},
+      {"drug_name": "Pan", "strength": "40 mg", "dose": "1 tablet", "route": "oral", "frequency_per_day": 1, "duration_days": 5}
+    ]
+  }
+]

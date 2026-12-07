@@ -6,7 +6,7 @@
 - **PSID-02:** Prescription Digitizer with Drug Interaction Checker (SafeRx)
 - **PSID-03:** Consent-Based Patient Record Exchange
 
-> **Status (5 Dec 2026):** working prototype. The three modules are connected through one patient registry and one visit (`Encounter`). 13 backend tests pass. See [Section 10](#10-progress-tracker) for what is done and [Section 11](#11-pending-work) for what is pending.
+> **Status (5 Dec 2026):** working prototype. The three modules are connected through one patient registry and one visit (`Encounter`). 19 backend tests pass. The wait-time model is trained and wired in ([model card](docs/wait_time_model.md)). See [Section 10](#10-progress-tracker) for what is done and [Section 11](#11-pending-work) for what is pending.
 
 ---
 
@@ -99,7 +99,10 @@ Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tai
 - **Daily, per-hospital queues.** Tokens reset each local (IST) day; numbering per department per day; one active token per patient per doctor.
 - **Registered patients only.** Name and phone come from the registry, not free text.
 - **Booked slots are honoured.** A booked patient who arrives within 15 minutes of the slot is served by slot time; walk-ins by arrival.
-- **Wait estimate** = patients ahead + the remaining time of the patient currently with the doctor + the doctor's reported delay. The estimate comes from `predict_wait_minutes()`, currently a **baseline formula** ready to be swapped for a trained model.
+- **Wait estimate** = max(**trained model** for the people ahead, time left for the patient now with the doctor) + the doctor's reported delay.
+  - **Model: Ridge regression**, chosen over RandomForest and gradient boosting by held-out evaluation on **synthetic** OPD data (40,973 visits, 313 days, split by date). Error for patients who waited >5 min: **3.85 min vs 5.87 for the old formula (−34%)**; 94.8% of estimates within ±5 min; best on 3 of 3 later test periods.
+  - **Why Ridge:** most accurate on real waits once information leaks were removed; keeps working for queues longer than any seen in training (tree models can't); explainable; 4 KB. Full details: [docs/wait_time_model.md](docs/wait_time_model.md).
+  - Falls back to the original formula if the model file is missing. Retrain with `python ml/train_wait_model.py`.
 - **Strict status flow:** `WAITING → CALLED → IN_CONSULTATION → COMPLETED` (or `NO_SHOW`). Starting a consult opens the visit; completing closes it.
 - **Real learning data.** Completed visits record the *actual* wait (start − check-in) and consult time; the HMS connector loads historical visits after validating them.
 - **Late-doctor rebalancing needs staff approval.** Above the delay threshold (15 min), FHIRFlow proposes moving walk-ins from the back of the queue to the least-loaded on-time doctor in the same department, only while it shortens their wait. Reception approves or rejects; moved patients are notified.
@@ -107,7 +110,9 @@ Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tai
 
 ## 7. PSID-02 — SafeRx
 
-- **Gemini reads, rules decide.** Extraction gives per-field confidence; any field below **90%** goes to `PRESCRIBER_CONFIRMATION_REQUIRED`.
+- **Gemini reads, rules decide.** Extraction gives per-field confidence; any field below **90%** goes to `PRESCRIBER_CONFIRMATION_REQUIRED`. Gemini's JSON is validated (missing confidence = 0%), and an unreadable photo or missing API key returns an error instead of inventing a placeholder drug.
+- **Look-alike drug names:** a name that only *approximately* matches the catalogue raises `FUZZY_NAME_MATCH`, and the prescriber must confirm it.
+- **Scanner accuracy is measured:** every human correction of a scanned field is stored; `/api/saferx/scanner-metrics` reports per-field accuracy and how often the 90% gate let a wrong field through. `scripts/eval_rx_scanner.py` evaluates a labelled photo set ([docs/rx_scanner.md](docs/rx_scanner.md)). Doctors can scan a paper prescription from inside the visit.
 - **Patient context comes from the registry:** age (from date of birth), weight, allergies and current medicines. There are no silent defaults; missing data raises a flag:
   - `MISSING_PATIENT_AGE`, `MISSING_PATIENT_WEIGHT` (children and elderly)
   - `ALLERGY_STATUS_UNKNOWN` when allergies were never recorded ("never asked" is not "no allergies")
@@ -179,14 +184,17 @@ Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tai
 | PSID-03 | Access request/approve flow, original file storage, per-patient search, emergency access + review, full FHIR bundle |
 | Plug-in | HMS connector (JSON + CSV), per-hospital API keys, module switches |
 | Portals | Patient "Today's visit" and Doctor "OPD consults" screens; reworked `/opd`, `/records`, `/pharmacist` |
-| Quality | 13 backend tests covering security, consent, SafeRx workflow, queue, visit linking and connector |
-| Pitch | Ideathon deck and PDF (`IDEATHON-2026-FHIRFlow.pptx` / `.pdf`) |
+| PSID-01 | **Trained wait-time model (Ridge) wired in**, with leakage-free inputs, date-based evaluation, model card, formula fallback |
+| PSID-02 | Look-alike drug-name flag, validated scanner output, no fake fallback, correction-based accuracy metrics, evaluation script, scan button in the visit |
+| Quality | 19 backend tests covering security, consent, SafeRx workflow, queue, visit linking, connector, wait model and scanner wiring |
+| Pitch | Ideathon deck and PDF (`docs/pitch/IDEATHON-2026-FHIRFlow.pptx` / `.pdf`) |
 
 ### Partly done
 
 | Item | What's missing |
 |---|---|
-| Wait-time prediction | Baseline formula; trained model not built (data pipeline is ready) |
+| Wait-time model | Trained on **synthetic** data only; needs a real hospital's history before claiming real-world accuracy; retraining is manual |
+| Prescription scanner | Accuracy not yet measured (no labelled photos, no API key in this environment); photos are not redacted before Gemini |
 | Late-doctor detection | Reported manually; not linked to rosters or doctor check-in |
 | Cross-hospital exchange | Consent works across hospitals in one deployment; ABHA lookup exists but isn't part of the flow |
 | Admin tools | Emergency review, module switches, connector keys and audit verify exist as APIs only (no screens) |
@@ -224,7 +232,8 @@ Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tai
 - ABDM integration (HIP/HIU, consent artefacts via the gateway); FHIR validated against NRCeS/ABDM profiles; HL7v2/FHIR-based connector option.
 - **Medicine knowledge base coverage:** a licensed or CDSCO-sourced interaction and dosing database, per-dose limits, and a maintenance owner.
 - Regulatory: SaMD assessment under India's Medical Devices Rules; DPDP Act compliance (notices, retention, erasure, breach process, WhatsApp opt-in, Gemini data residency).
-- Trained wait-time model with a shared starting model for new hospitals (cold start).
+- Retrain the wait-time model on real hospital data; scheduled retraining with automatic promotion; a shared starting model for new hospitals (cold start).
+- Scanner: labelled evaluation set, redacting names and phones from photos before Gemini, Gemini structured output.
 - Real-time push instead of 5-second polling; frontend and end-to-end tests in CI.
 
 ---
@@ -232,7 +241,8 @@ Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tai
 ## 12. Known Limitations (be ready for these questions)
 
 - The medicine KB is small, so "no known interaction" usually means "not in our database".
-- OCR accuracy on Indian handwriting and the calibration of Gemini's confidence scores are untested.
+- OCR accuracy on Indian handwriting and the calibration of Gemini's confidence scores are untested (the measurement tools now exist).
+- The wait-time model's accuracy comes from synthetic data.
 - Consent exchange is not yet interoperable with ABDM.
 - Demo data and demo passwords are on in development (`FHIRFLOW_DEMO_SEED`).
 
@@ -247,6 +257,9 @@ Stack: FastAPI · LangChain/LangGraph · SQLite (WAL, FTS5) · Next.js 16 · Tai
 cd frontend && npm run dev
 # Tests
 .venv/Scripts/python.exe -m pytest tests -q
+# Retrain the wait-time model (writes models/wait_model.joblib + card)
+.venv/Scripts/python.exe ml/generate_dataset.py   # synthetic data (only needed once)
+.venv/Scripts/python.exe ml/train_wait_model.py
 # Fresh demo data (backs up data/claims.db first), then restart the backend
 .venv/Scripts/python.exe scripts/reset_demo_data.py --yes
 ```

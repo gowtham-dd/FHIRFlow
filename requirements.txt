@@ -17,3 +17,5 @@ langgraph>=0.0.15
 langsmith>=0.1.0
 pandas>=2.0.0
 numpy>=1.24.0
+scikit-learn==1.9.0  # must match the version that trained models/wait_model.joblib
+joblib>=1.3

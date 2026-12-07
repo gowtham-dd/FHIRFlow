@@ -175,3 +175,6 @@ uploads/*
 # Corrected claims
 **/corrected_claims/*
 !**/corrected_claims/.gitkeep
+# FHIRFlow ML: ship the trained wait-time model, not the regenerable synthetic dataset
+!models/wait_model.joblib
+ml/data/

@@ -2,11 +2,12 @@
 
 import React, { useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardList, Eye, FileText, Lock, Pill, Plus, Siren, Stethoscope, Trash2, User, Users,
+  AlertTriangle, Camera, CheckCircle2, ClipboardList, Eye, FileText, Lock, Pill, Plus, Siren, Stethoscope, Trash2, User, Users,
 } from 'lucide-react';
 import { usePolling } from '@/lib/usePolling';
 import { Badge, Button, Card, CardHeader, EmptyState, StatusBadge, inputClass } from '@/components/ui';
 import { EncounterView, OpdToken, Prescription, api, fmtTime, openReportFile, post, rxLine } from '@/lib/fhirflow';
+import { authFetch } from '@/lib/auth';
 
 interface DoctorQueue {
   queue_date: string;
@@ -124,6 +125,7 @@ function VisitPanel({ encounterId }: { encounterId: string }) {
   const [weight, setWeight] = useState('');
   const [allergyText, setAllergyText] = useState('');
   const [brands, setBrands] = useState<string[]>([]);
+  const [scanFile, setScanFile] = useState<File | null>(null);
 
   const load = async () => {
     try {
@@ -257,6 +259,22 @@ function VisitPanel({ encounterId }: { encounterId: string }) {
               });
               setItems([{ ...EMPTY_ITEM }]);
             })}>Check & send to pharmacy</Button>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-zinc-300 p-3">
+          <Camera className="h-4 w-4 text-zinc-500" />
+          <span className="text-sm text-zinc-600">Paper prescription from another doctor?</span>
+          <input type="file" accept="image/*" capture="environment" className="text-xs" aria-label="Prescription photo"
+            onChange={(e) => setScanFile(e.target.files?.[0] || null)} />
+          <Button size="sm" variant="secondary" disabled={!scanFile} loading={busy === 'scan'} onClick={() => run('scan', async () => {
+            const fd = new FormData();
+            fd.append('patient_id', p.id);
+            fd.append('encounter_id', v.encounter.id);
+            fd.append('file', scanFile!);
+            const res = await authFetch('/api/prescriptions/upload', { method: 'POST', body: fd });
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Scan failed');
+            setScanFile(null);
+          })}>Scan &amp; check</Button>
+          <span className="w-full text-xs text-zinc-500">Gemini reads it; any field below 90% confidence or any unrecognised drug name comes back to you to confirm.</span>
         </div>
         <div className="mt-5 space-y-3">
           {v.prescriptions.map((rx) => <RxCard key={rx.id} rx={rx} busy={busy} run={run} />)}

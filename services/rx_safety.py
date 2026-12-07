@@ -122,6 +122,51 @@ def _guardrail_node(state: SafeRxState) -> SafeRxState:
     return {**state, "guardrail_blocked": False, "guardrail_reason": ""}
 
 
+RX_FIELDS = ("drug_name", "strength", "dose", "route", "frequency", "duration")
+
+
+class ScannerUnavailable(RuntimeError):
+    """Raised when an image cannot be read (no API key, API error, or nothing legible)."""
+
+
+def parse_extraction(content: str) -> List[Dict[str, Any]]:
+    """
+    Validate Gemini's JSON. Every item needs a drug name; confidences are clamped to [0, 1] and any
+    missing confidence is treated as 0 (unknown = must be confirmed), never as 1.
+    """
+    match = re.search(r"\{.*\}", content or "", re.DOTALL)
+    if not match:
+        return []
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return []
+    items = parsed.get("items") if isinstance(parsed, dict) else None
+    clean: List[Dict[str, Any]] = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict) or not str(it.get("drug_name") or "").strip():
+            continue
+        conf_in = it.get("confidence") if isinstance(it.get("confidence"), dict) else {}
+        conf = {}
+        for f in RX_FIELDS:
+            try:
+                conf[f] = min(1.0, max(0.0, float(conf_in.get(f, 0.0))))
+            except (TypeError, ValueError):
+                conf[f] = 0.0
+        clean.append({
+            "raw_text": str(it.get("raw_text") or it.get("drug_name"))[:200],
+            "drug_name": str(it["drug_name"]).strip()[:120],
+            "strength": str(it.get("strength") or "")[:40],
+            "dose": str(it.get("dose") or "")[:40],
+            "route": str(it.get("route") or "")[:40],
+            "frequency": str(it.get("frequency") or "")[:60],
+            "frequency_per_day": it.get("frequency_per_day") if isinstance(it.get("frequency_per_day"), int) else None,
+            "duration_days": it.get("duration_days") if isinstance(it.get("duration_days"), int) else None,
+            "confidence": conf,
+        })
+    return clean
+
+
 def _extract_node(state: SafeRxState) -> SafeRxState:
     """
     Use LangChain ChatGoogleGenerativeAI (gemini-3.8-flash) multimodal for image extraction
@@ -162,40 +207,19 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
             )
             res = llm.invoke([msg])
             content = res.content if isinstance(res.content, str) else str(res.content)
-            match = re.search(r"\{.*\}", content, re.DOTALL)
-            if match:
-                parsed = json.loads(match.group(0))
-                items = parsed.get("items", [])
-                if isinstance(items, list) and items:
-                    return {**state, "raw_items": items}
-        except Exception:
-            pass
+            items = parse_extraction(content)
+            if items:
+                return {**state, "raw_items": items}
+            raise ScannerUnavailable("No legible medicine lines were found in the image. Enter the items manually.")
+        except ScannerUnavailable:
+            raise
+        except Exception as exc:
+            raise ScannerUnavailable(f"Prescription scanner error: {exc}") from exc
+    if image_bytes and not api_key:
+        raise ScannerUnavailable("Prescription scanner is not configured (GEMINI_API_KEY missing). Enter the items manually.")
 
-    # Safe low-confidence fallback when offline or API key unset
-    return {
-        **state,
-        "raw_items": [
-            {
-                "raw_text": "Illegible / Offline Prescription Image",
-                "drug_name": "Unknown-Handwritten-Rx",
-                "strength": "",
-                "dose": "1 unit",
-                "route": "oral",
-                "frequency": "unreadable",
-                "frequency_per_day": 1,
-                "duration_days": 5,
-                "confidence": {
-                    "drug_name": 0.45,
-                    "strength": 0.40,
-                    "dose": 0.50,
-                    "route": 0.85,
-                    "frequency": 0.35,
-                    "duration": 0.60,
-                },
-                "uncertain_fields": ["drug_name", "strength", "dose", "route", "frequency", "duration"],
-            }
-        ],
-    }
+    # Never invent a placeholder drug: without an image or items there is nothing to evaluate.
+    raise ScannerUnavailable("No prescription items supplied.")
 
 
 def _confidence_gate_node(state: SafeRxState) -> SafeRxState:
@@ -292,6 +316,15 @@ def _resolve_node(state: SafeRxState) -> SafeRxState:
         }
         resolved.append(entry)
 
+        if res.get("fuzzy_match"):
+            flags.append(
+                {
+                    "type": "FUZZY_NAME_MATCH",
+                    "severity": "PRESCRIBER_CONFIRMATION_REQUIRED",
+                    "drug": item["drug_name"],
+                    "detail": res["reason"],
+                }
+            )
         if not res["resolved"]:
             flags.append(
                 {
@@ -449,7 +482,7 @@ def _safety_node(state: SafeRxState) -> SafeRxState:
 
     # Determine workflow status (never auto-authorizes dispensing)
     flag_types = {f["type"] for f in flags}
-    if "LOW_FIELD_CONFIDENCE" in flag_types:
+    if flag_types & {"LOW_FIELD_CONFIDENCE", "FUZZY_NAME_MATCH"}:
         wf_status = "PRESCRIBER_CONFIRMATION_REQUIRED"
     elif flags:
         wf_status = "NEEDS_PHARMACIST_REVIEW"
@@ -700,6 +733,9 @@ def _recheck(row, items: List[Dict[str, Any]], human_confirmed: bool) -> Dict[st
     }
     state = _resolve_node(state)
     state = _safety_node(state)
+    if human_confirmed:
+        # The prescriber has looked at the resolved drug names: fuzzy-match warnings are answered.
+        state["safety_flags"] = [f for f in state["safety_flags"] if f["type"] != "FUZZY_NAME_MATCH"]
     return state
 
 
@@ -763,7 +799,10 @@ def amend_prescription(rx_id: str, user: Dict[str, Any], corrected_items: List[D
                 raise PermissionError("Only the prescribing doctor can amend this prescription")
         elif role != "PHARMACIST":
             raise PermissionError("Only the prescriber or a pharmacist can amend")
+        before = json.loads(row["resolved_items_json"] or row["extracted_items_json"] or "[]")
+        # Re-check first (it reads the KB on its own connection), then write in this transaction.
         state = _recheck(row, corrected_items, human_confirmed=True)
+        _log_corrections(conn, row, before, corrected_items, user)
         flags = state["safety_flags"]
         if role == "PHARMACIST":
             flags = flags + [{
@@ -782,6 +821,65 @@ def amend_prescription(rx_id: str, user: Dict[str, Any], corrected_items: List[D
     _audit(user, "SAFERX_PRESCRIPTION_AMENDED", rx_id,
            f"{role} amended {len(corrected_items)} items; safety re-run -> {status} ({len(flags)} flags)", row["patient_id"])
     return get_prescription(rx_id)
+
+
+CORRECTABLE = {"drug_name": "drug_name", "strength": "strength", "dose": "dose", "route": "route",
+               "frequency": "frequency_per_day", "duration": "duration_days"}
+
+
+def _log_corrections(conn, row, before: List[Dict[str, Any]], after: List[Dict[str, Any]], user: Dict[str, Any]) -> None:
+    """Every human correction of a scanned field is a free accuracy label for the scanner."""
+    if not row["image_path"]:
+        return  # typed prescriptions are not scanner output
+    norm = lambda v: str(v if v is not None else "").strip().lower()
+    for idx, old in enumerate(before):
+        new = after[idx] if idx < len(after) else {}
+        conf = old.get("field_confidence") or {}
+        for field, key in CORRECTABLE.items():
+            changed = norm(old.get(key)) != norm(new.get(key)) if new else True
+            conn.execute(
+                "INSERT INTO rx_scanner_feedback (rx_id, item_index, field, scanned_value, corrected_value, "
+                "confidence, was_corrected, actor_id, actor_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (row["id"], idx, field, str(old.get(key) or ""), str(new.get(key) or "") if new else "",
+                 float(conf.get(field, 0.0)), 1 if changed else 0, user["sub"], str(user["role"]).upper(),
+                 datetime.now(timezone.utc).isoformat()),
+            )
+
+
+def scanner_metrics(tenant_id: str) -> Dict[str, Any]:
+    """Field-level accuracy of the scanner, measured from human corrections (production evaluation)."""
+    conn = get_db()
+    try:
+        scanned = conn.execute(
+            "SELECT COUNT(*) FROM prescriptions WHERE image_path IS NOT NULL AND COALESCE(tenant_id, 'hosp_a') = ?",
+            (tenant_id,),
+        ).fetchone()[0]
+        rows = conn.execute(
+            """
+            SELECT f.field, f.confidence, f.was_corrected FROM rx_scanner_feedback f
+            JOIN prescriptions p ON p.id = f.rx_id WHERE COALESCE(p.tenant_id, 'hosp_a') = ?
+            """,
+            (tenant_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    per_field: Dict[str, Dict[str, Any]] = {}
+    for f in CORRECTABLE:
+        r = [x for x in rows if x["field"] == f]
+        hi = [x for x in r if x["confidence"] >= OCR_CONFIDENCE_THRESHOLD]
+        lo = [x for x in r if x["confidence"] < OCR_CONFIDENCE_THRESHOLD]
+        rate = lambda xs: round(100 * sum(x["was_corrected"] for x in xs) / len(xs), 1) if xs else None
+        per_field[f] = {"reviewed": len(r), "accuracy_pct": None if not r else round(100 - rate(r), 1),
+                        "error_rate_when_confident_pct": rate(hi), "error_rate_when_flagged_pct": rate(lo)}
+    return {
+        "scanned_prescriptions": scanned,
+        "reviewed_fields": len(rows),
+        "threshold": OCR_CONFIDENCE_THRESHOLD,
+        "per_field": per_field,
+        "how_to_read": ("accuracy = fields not changed by a human reviewer. If 'error rate when confident' is high, "
+                        "the 90% gate is letting errors through and the threshold must be raised."),
+        "has_data": bool(rows),
+    }
 
 
 def review_prescription(rx_id: str, user: Dict[str, Any], decision: str, notes: str = "") -> Dict[str, Any]:
@@ -973,3 +1071,8 @@ def seed_demo_prescriptions() -> None:
 
 def list_drugs() -> List[Dict[str, Any]]:
     return medicine_kb.search_verified_medicines(limit=100)
+
+
+def scan_image(image_bytes: bytes, mime_type: str = "image/png") -> List[Dict[str, Any]]:
+    """Run only the Gemini extraction step (used by the offline evaluation script)."""
+    return _extract_node({"image_bytes": image_bytes, "mime_type": mime_type, "raw_items": []})["raw_items"]
