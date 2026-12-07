@@ -1,0 +1,293 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import {
+  ChevronLeft,
+  ChevronRight,
+  MousePointer2,
+  Pause,
+  Play,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { loginDemoUser } from '@/lib/auth';
+
+const TOUR_ACTIVE_KEY = 'fhirflow_tour_active';
+const TOUR_STEP_KEY = 'fhirflow_tour_step';
+const TOUR_AUTO_KEY = 'fhirflow_tour_autoplay';
+
+export interface ProductTourStep {
+  route: string;
+  userId: string;
+  roleLabel: string;
+  selector: string;
+  title: string;
+  what: string;
+  actionHint: string;
+}
+
+export const PRODUCT_TOUR_STEPS: ProductTourStep[] = [
+  {
+    route: '/opd',
+    userId: 'recep001',
+    roleLabel: '1/6 · OPD Front Desk (PSID-01)',
+    selector: '[data-tour="opd-checkin"], form',
+    title: 'Check-In a Walk-In or Booked Patient',
+    what: 'Use this panel on the real /opd page to register a patient token. Our ML wait-time model predicts exact waiting minutes and sends a WhatsApp/SMS alert.',
+    actionHint: 'Try clicking "Issue Token & Send WhatsApp Alert" or switching between WALK_IN / BOOKED.',
+  },
+  {
+    route: '/opd',
+    userId: 'recep001',
+    roleLabel: '2/6 · OPD Rebalancing (PSID-01)',
+    selector: '[data-tour="opd-delay"]',
+    title: 'Report Doctor Delay & Rebalance Queue',
+    what: 'When a doctor runs >15 mins late, clicking +25m Delay creates a staff-approved rebalance proposal to move walk-ins to an available peer doctor.',
+    actionHint: 'Click "+25m Delay" on doc001 to watch waiting walk-in tokens rebalance.',
+  },
+  {
+    route: '/doctor',
+    userId: 'doc001',
+    roleLabel: '3/6 · Doctor Workspace',
+    selector: 'main, nav, button',
+    title: 'Doctor Cockpit: Readiness, Scans & Studio',
+    what: 'Dr. Sarah Jenkins views surgical readiness, orders diagnostic scans, confirms unclear prescriptions, and runs clinical agents from the sidebar.',
+    actionHint: 'Use the left sidebar tabs or ask the Agentic Studio to check surgery readiness.',
+  },
+  {
+    route: '/patient',
+    userId: 'pat001',
+    roleLabel: '4/6 · Patient Care Portal',
+    selector: 'main, nav, button',
+    title: 'Patient View: Live Queue, Care & Voice Helper',
+    what: 'Patients track their live OPD token ETA, care updates, prescriptions, and can talk to the Gemini Live voice assistant without calling the desk.',
+    actionHint: 'Explore the Patient sidebar tabs or test the Care Navigator.',
+  },
+  {
+    route: '/pharmacist',
+    userId: 'pharm001',
+    roleLabel: '5/6 · Pharmacist & SafeRx (PSID-02)',
+    selector: '[data-tour="rx-tester"], form',
+    title: 'SafeRx: 90% Per-Field Gate & 137-Drug KB',
+    what: 'Upload a prescription image (Gemini 3.8 Flash) or test presets. Fields <90% route to Doctor; interactions, allergies & new medicines route here.',
+    actionHint: 'Click a preset ("67% Freq" or "Warfarin+Aspirin"), or open "Edit OCR Fields" on any card.',
+  },
+  {
+    route: '/admin',
+    userId: 'admin001',
+    roleLabel: '6/6 · Hospital Admin & Code Mode',
+    selector: '[data-tour="code-mode-toggle"], main',
+    title: 'Admin Command Center & Code Mode',
+    what: 'Toggle "Code Mode ON" inside Agentic Studio to run any of the 38 mapped CRUD APIs in plain English or direct code (e.g. get_opd_queue()).',
+    actionHint: 'Toggle "Code Mode ON" and type "Check OPD queue and SafeRx prescriptions".',
+  },
+];
+
+export function startGlobalProductTour(router: ReturnType<typeof useRouter>, autoPlay = true) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(TOUR_ACTIVE_KEY, '1');
+  localStorage.setItem(TOUR_STEP_KEY, '0');
+  localStorage.setItem(TOUR_AUTO_KEY, autoPlay ? '1' : '0');
+  window.dispatchEvent(new Event('fhirflow-tour-start'));
+  loginDemoUser(PRODUCT_TOUR_STEPS[0].userId, 'demo')
+    .catch(() => undefined)
+    .finally(() => {
+      router.push(PRODUCT_TOUR_STEPS[0].route);
+    });
+}
+
+export default function GuidedTourOverlay() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [active, setActive] = useState(false);
+  const [stepIdx, setStepIdx] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [targetRect, setTargetRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+
+  const syncFromStorage = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const isOn = localStorage.getItem(TOUR_ACTIVE_KEY) === '1';
+    const idx = Math.max(0, Math.min(PRODUCT_TOUR_STEPS.length - 1, Number(localStorage.getItem(TOUR_STEP_KEY) || '0')));
+    const auto = localStorage.getItem(TOUR_AUTO_KEY) === '1';
+    setActive(isOn);
+    setStepIdx(idx);
+    setAutoPlay(auto);
+  }, []);
+
+  useEffect(() => {
+    syncFromStorage();
+    window.addEventListener('fhirflow-tour-start', syncFromStorage);
+    return () => window.removeEventListener('fhirflow-tour-start', syncFromStorage);
+  }, [syncFromStorage]);
+
+  const step = PRODUCT_TOUR_STEPS[stepIdx];
+
+  // Ensure we are on the step's route and locate the real DOM target
+  useEffect(() => {
+    if (!active || !step) return;
+    if (pathname !== step.route) {
+      loginDemoUser(step.userId, 'demo')
+        .catch(() => undefined)
+        .finally(() => router.push(step.route));
+      return;
+    }
+
+    const locate = () => {
+      const selectors = step.selector.split(',').map((s) => s.trim());
+      let el: Element | null = null;
+      for (const sel of selectors) {
+        el = document.querySelector(sel);
+        if (el) break;
+      }
+      if (!el) {
+        setTargetRect(null);
+        return;
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const rect = el.getBoundingClientRect();
+      setTargetRect({
+        top: Math.max(8, rect.top),
+        left: Math.max(8, rect.left),
+        width: Math.min(window.innerWidth - 16, rect.width),
+        height: Math.min(window.innerHeight - 16, rect.height),
+      });
+    };
+
+    const t1 = setTimeout(locate, 350);
+    const t2 = setTimeout(locate, 950);
+    window.addEventListener('resize', locate);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      window.removeEventListener('resize', locate);
+    };
+  }, [active, step, pathname, router]);
+
+  const goToStep = useCallback(
+    async (nextIdx: number) => {
+      const clamped = Math.max(0, Math.min(PRODUCT_TOUR_STEPS.length - 1, nextIdx));
+      localStorage.setItem(TOUR_STEP_KEY, String(clamped));
+      setStepIdx(clamped);
+      const nextStep = PRODUCT_TOUR_STEPS[clamped];
+      await loginDemoUser(nextStep.userId, 'demo').catch(() => undefined);
+      if (pathname !== nextStep.route) {
+        router.push(nextStep.route);
+      }
+    },
+    [pathname, router],
+  );
+
+  useEffect(() => {
+    if (!active || !autoPlay) return;
+    const timer = setTimeout(() => {
+      if (stepIdx < PRODUCT_TOUR_STEPS.length - 1) {
+        goToStep(stepIdx + 1);
+      } else {
+        setAutoPlay(false);
+        localStorage.setItem(TOUR_AUTO_KEY, '0');
+      }
+    }, 5500);
+    return () => clearTimeout(timer);
+  }, [active, autoPlay, stepIdx, goToStep]);
+
+  const stopTour = () => {
+    localStorage.removeItem(TOUR_ACTIVE_KEY);
+    localStorage.removeItem(TOUR_STEP_KEY);
+    localStorage.removeItem(TOUR_AUTO_KEY);
+    setActive(false);
+    setAutoPlay(false);
+  };
+
+  if (!active || !step) return null;
+
+  const cursorX = targetRect ? targetRect.left + Math.min(targetRect.width * 0.5, 160) : 220;
+  const cursorY = targetRect ? targetRect.top + Math.min(targetRect.height * 0.35, 90) : 180;
+
+  return (
+    <>
+      {/* Spotlight Highlight Ring around the real UI element */}
+      {targetRect && (
+        <div
+          className="pointer-events-none fixed z-[90] rounded-2xl border-2 border-brand-500 ring-4 ring-brand-400/35 transition-all duration-500"
+          style={{
+            top: targetRect.top - 4,
+            left: targetRect.left - 4,
+            width: targetRect.width + 8,
+            height: targetRect.height + 8,
+          }}
+        />
+      )}
+
+      {/* Animated Claude-in-Chrome Style Virtual Cursor */}
+      <div
+        className="pointer-events-none fixed z-[95] transition-all duration-700 ease-out"
+        style={{ transform: `translate(${cursorX}px, ${cursorY}px)` }}
+      >
+        <div className="relative flex items-center gap-1.5">
+          <span className="absolute -left-2 -top-2 h-9 w-9 animate-ping rounded-full bg-brand-400/40" />
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg ring-4 ring-white">
+            <MousePointer2 className="h-4 w-4" />
+          </span>
+          <span className="rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow">
+            {step.route}
+          </span>
+        </div>
+      </div>
+
+      {/* Floating Tour Coach Card */}
+      <div className="fixed bottom-5 right-5 z-[100] w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700">
+            <Sparkles className="h-3 w-3" /> {step.roleLabel}
+          </span>
+          <button onClick={stopTour} className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" title="Exit tour">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <h3 className="mt-2 text-sm font-semibold text-zinc-900">{step.title}</h3>
+        <p className="mt-1 text-xs leading-relaxed text-zinc-600">{step.what}</p>
+        <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-900">
+          <strong>Try it:</strong> {step.actionHint}
+        </div>
+
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <button
+            onClick={() => {
+              const next = !autoPlay;
+              setAutoPlay(next);
+              localStorage.setItem(TOUR_AUTO_KEY, next ? '1' : '0');
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+          >
+            {autoPlay ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {autoPlay ? 'Pause' : 'Auto-Play'}
+          </button>
+
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => goToStep(stepIdx - 1)}
+              disabled={stepIdx === 0}
+              className="rounded-lg border px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => {
+                if (stepIdx < PRODUCT_TOUR_STEPS.length - 1) {
+                  goToStep(stepIdx + 1);
+                } else {
+                  stopTour();
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+            >
+              {stepIdx < PRODUCT_TOUR_STEPS.length - 1 ? 'Next' : 'Finish'} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

@@ -3,7 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import { AuthUser, getStoredUser } from '@/lib/auth';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Clock, HeartPulse, LogOut, Menu, Pill, PlayCircle, Sparkles, X } from 'lucide-react';
+import { startGlobalProductTour } from './GuidedTourOverlay';
 import { cx } from './ui';
 
 export type Role = 'ADMIN' | 'DOCTOR' | 'LAB_TECH' | 'PATIENT';
@@ -38,6 +40,7 @@ export default function AppShell<T extends string>({
   topRight?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signedIn, setSignedIn] = useState<AuthUser | null>(null);
   useEffect(() => {
@@ -106,10 +109,17 @@ export default function AppShell<T extends string>({
         <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           Clinical Modules
         </div>
-        <Link href="/demo" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-brand-700 bg-brand-50/70 hover:bg-brand-100">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileOpen(false);
+            startGlobalProductTour(router, false);
+          }}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-700 bg-brand-50/70 hover:bg-brand-100"
+        >
           <PlayCircle className="h-[18px] w-[18px] text-brand-600" />
-          <span>Guided Demo Tour</span>
-        </Link>
+          <span>Guided Product Tour</span>
+        </button>
         <Link href="/opd" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-ink">
           <Clock className="h-[18px] w-[18px] text-violet-600" />
           <span>OPD Queue (PSID-01)</span>

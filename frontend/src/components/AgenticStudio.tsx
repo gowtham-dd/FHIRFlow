@@ -323,6 +323,7 @@ export default function AgenticStudio({
         </div>
         {role !== 'PATIENT' && (
           <button
+            data-tour="code-mode-toggle"
             type="button"
             onClick={() => setCodeMode((v) => !v)}
             className={cx(

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import GuidedTourOverlay from "@/components/GuidedTourOverlay";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -31,6 +32,7 @@ export default function RootLayout({
     >
       <body suppressHydrationWarning className="min-h-full flex flex-col bg-canvas text-ink font-sans">
         {children}
+        <GuidedTourOverlay />
       </body>
     </html>
   );

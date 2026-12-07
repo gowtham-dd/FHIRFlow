@@ -292,7 +292,7 @@ export default function OpdQueuePage() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           {/* Issue Token (Mode B) */}
-          <form onSubmit={handleIssueToken} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
+          <form data-tour="opd-checkin" onSubmit={handleIssueToken} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
             <div className="flex items-center gap-2 font-semibold text-zinc-900">
               <Users className="h-4 w-4 text-violet-600" /> Check-In Patient
             </div>
@@ -364,7 +364,7 @@ export default function OpdQueuePage() {
           </form>
 
           {/* Doctor Delay & Auto-Rebalance */}
-          <div className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <div data-tour="opd-delay" className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2 font-semibold text-zinc-900">
               <Clock className="h-4 w-4 text-violet-600" /> Doctor Workload &amp; Late-Doctor Rebalancing (staff-approved)
             </div>

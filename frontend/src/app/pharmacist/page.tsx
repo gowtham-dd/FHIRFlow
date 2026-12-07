@@ -403,7 +403,7 @@ export default function SafeRxPharmacistPage() {
                 </button>
               </form>
 
-              <form onSubmit={handleStructuredRun} className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
+              <form data-tour="rx-tester" onSubmit={handleStructuredRun} className="lg:col-span-2 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-zinc-900 text-sm">Test Per-Field 90% Gate &amp; Safety Rules</span>
                   <div className="flex gap-1.5 text-[11px]">

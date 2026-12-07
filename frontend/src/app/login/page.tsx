@@ -15,6 +15,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { loginDemoUser } from '@/lib/auth';
+import { startGlobalProductTour } from '@/components/GuidedTourOverlay';
 
 const ROLES = [
   {
@@ -103,23 +104,24 @@ export default function LoginPage() {
           </p>
         </div>
 
-        <Link
-          href="/demo"
-          className="mt-6 flex items-center justify-between gap-4 rounded-2xl border border-brand-200 bg-brand-50/70 p-5 transition hover:border-brand-400 hover:bg-brand-50"
+        <button
+          type="button"
+          onClick={() => startGlobalProductTour(router, false)}
+          className="mt-6 flex w-full items-center justify-between gap-4 rounded-2xl border border-brand-200 bg-brand-50/70 p-5 text-left transition hover:border-brand-400 hover:bg-brand-50"
         >
           <div className="flex items-center gap-3.5">
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
               <PlayCircle className="h-6 w-6" />
             </span>
             <div>
-              <div className="text-base font-semibold text-ink">Watch Interactive 1-Patient Guided Demo Tour</div>
+              <div className="text-base font-semibold text-ink">Start Cross-Portal Guided Tour</div>
               <div className="text-xs text-zinc-600">
-                Follows Aarav Sharma (pat001) end-to-end across OPD Queue (PSID-01), SafeRx (PSID-02), and Admin Code Mode with an animated cursor &amp; live step notes.
+                Walks you live through the real /opd, /doctor, /patient, /pharmacist, and /admin portals with a spotlight cursor &amp; step notes.
               </div>
             </div>
           </div>
           <ArrowRight className="h-5 w-5 shrink-0 text-brand-600" />
-        </Link>
+        </button>
 
         {error && (
           <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
