@@ -701,9 +701,11 @@ export default function SafeRxPharmacistPage() {
                       <button type="button" onClick={addRxLine} className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 font-medium text-sky-700 hover:bg-sky-100">
                         + Add Medicine
                       </button>
-                      <button type="button" onClick={() => setTab('catalogue')} className="rounded-lg border px-2.5 py-1 font-medium text-zinc-700 hover:bg-zinc-100">
-                        + Suggest New Medicine
-                      </button>
+                      {user?.role === 'ADMIN' && (
+                        <button type="button" onClick={() => setTab('catalogue')} className="rounded-lg border px-2.5 py-1 font-medium text-zinc-700 hover:bg-zinc-100">
+                          + Add New Medicine to Catalogue
+                        </button>
+                      )}
                     </div>
                   </div>
                   {(() => {
@@ -924,33 +926,35 @@ export default function SafeRxPharmacistPage() {
 
         {tab === 'catalogue' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            {/* Controlled Add Medicine */}
-            <form onSubmit={handleSubmitMedicine} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
-              <div className="flex items-center gap-2 font-semibold text-zinc-900">
-                <Database className="h-4 w-4 text-emerald-600" /> Submit New Medicine
-              </div>
-              <p className="text-xs text-zinc-500">Saved as <code className="font-mono">PENDING_VERIFICATION</code> until a Pharmacist verifies composition &amp; strength.</p>
-              <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-2.5 text-xs space-y-1">
-                <div className="font-medium text-zinc-700">
-                  {extractingLabel ? 'Extracting label via Gemini 3.8 Flash...' : 'Optional: Auto-fill from Packaging Photo (Gemini 3.8 Flash)'}
+            {/* Admin-only Add Medicine to Database */}
+            {user?.role === 'ADMIN' && (
+              <form onSubmit={handleSubmitMedicine} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                  <Database className="h-4 w-4 text-emerald-600" /> Add New Medicine to Catalogue
                 </div>
-                <input type="file" accept="image/*" onChange={(e) => handleLabelPhotoExtract(e.target.files?.[0] || null)} className="w-full text-[11px]" />
-              </div>
-              <input value={newBrand} onChange={(e) => setNewBrand(e.target.value)} placeholder="Brand Name" className="w-full rounded-lg border px-3 py-1.5 text-xs" required />
-              <input value={newGeneric} onChange={(e) => setNewGeneric(e.target.value)} placeholder="Generic Ingredient" className="w-full rounded-lg border px-3 py-1.5 text-xs" required />
-              <div className="grid grid-cols-2 gap-2">
-                <input value={newStrength} onChange={(e) => setNewStrength(e.target.value)} placeholder="Strength (e.g. 40 mg)" className="rounded-lg border px-3 py-1.5 text-xs" required />
-                <input type="number" value={newStrengthMg} onChange={(e) => setNewStrengthMg(Number(e.target.value))} placeholder="mg" className="rounded-lg border px-3 py-1.5 text-xs" />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input value={newForm} onChange={(e) => setNewForm(e.target.value)} placeholder="Formulation" className="rounded-lg border px-3 py-1.5 text-xs" />
-                <input value={newMfg} onChange={(e) => setNewMfg(e.target.value)} placeholder="Manufacturer" className="rounded-lg border px-3 py-1.5 text-xs" />
-              </div>
-              <button type="submit" className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white">Submit for Pharmacist Review</button>
-            </form>
+                <p className="text-xs text-zinc-500">Only Hospital Admin can add new medicines to the verified hospital formulary.</p>
+                <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-2.5 text-xs space-y-1">
+                  <div className="font-medium text-zinc-700">
+                    {extractingLabel ? 'Reading medicine label...' : 'Optional: Auto-fill from Packaging Photo'}
+                  </div>
+                  <input type="file" accept="image/*" onChange={(e) => handleLabelPhotoExtract(e.target.files?.[0] || null)} className="w-full text-[11px]" />
+                </div>
+                <input value={newBrand} onChange={(e) => setNewBrand(e.target.value)} placeholder="Brand Name" className="w-full rounded-lg border px-3 py-1.5 text-xs" required />
+                <input value={newGeneric} onChange={(e) => setNewGeneric(e.target.value)} placeholder="Generic Ingredient" className="w-full rounded-lg border px-3 py-1.5 text-xs" required />
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={newStrength} onChange={(e) => setNewStrength(e.target.value)} placeholder="Strength (e.g. 40 mg)" className="rounded-lg border px-3 py-1.5 text-xs" required />
+                  <input type="number" value={newStrengthMg} onChange={(e) => setNewStrengthMg(Number(e.target.value))} placeholder="mg" className="rounded-lg border px-3 py-1.5 text-xs" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={newForm} onChange={(e) => setNewForm(e.target.value)} placeholder="Formulation" className="rounded-lg border px-3 py-1.5 text-xs" />
+                  <input value={newMfg} onChange={(e) => setNewMfg(e.target.value)} placeholder="Manufacturer" className="rounded-lg border px-3 py-1.5 text-xs" />
+                </div>
+                <button type="submit" className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white">Add to Medicine Catalogue</button>
+              </form>
+            )}
 
             {/* Verified Search + Pending Queue */}
-            <div className="lg:col-span-2 space-y-4">
+            <div className={`${user?.role === 'ADMIN' ? 'lg:col-span-2' : 'lg:col-span-3'} space-y-4`}>
               {pendingMeds.length > 0 && (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 space-y-2">
                   <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">

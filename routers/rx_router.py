@@ -202,15 +202,15 @@ async def search_medicines(q: str = "", limit: int = 200):
 
 
 @router.post("/api/medicines/extract-label")
-async def extract_medicine_label(file: UploadFile = File(...), user: dict = Depends(require_role(["PATIENT", "DOCTOR", "PHARMACIST", "ADMIN"]))):
-    """Use Gemini multimodal to pre-fill Add-Medicine fields from a packaging photo."""
+async def extract_medicine_label(file: UploadFile = File(...), user: dict = Depends(require_role(["ADMIN"]))):
+    """Use Gemini multimodal to pre-fill Add-Medicine fields from a packaging photo (Admin only)."""
     raw_bytes = await file.read()
     return {"extracted": medicine_kb.extract_medicine_label_with_gemini(raw_bytes, mime_type=file.content_type or "image/png")}
 
 
 @router.post("/api/medicines/submit-image")
-async def submit_medicine_image(file: UploadFile = File(...), user: dict = Depends(require_role(["PATIENT", "DOCTOR", "PHARMACIST", "ADMIN"]))):
-    """Extract packaging label with Gemini and submit as PENDING_VERIFICATION."""
+async def submit_medicine_image(file: UploadFile = File(...), user: dict = Depends(require_role(["ADMIN"]))):
+    """Extract packaging label with Gemini and submit as PENDING_VERIFICATION (Admin only)."""
     raw_bytes = await file.read()
     ext = medicine_kb.extract_medicine_label_with_gemini(raw_bytes, mime_type=file.content_type or "image/png")
     result = medicine_kb.submit_new_medicine(
@@ -222,7 +222,7 @@ async def submit_medicine_image(file: UploadFile = File(...), user: dict = Depen
 
 
 @router.post("/api/medicines/submit")
-async def submit_medicine(payload: MedicineSubmitRequest, user: dict = Depends(require_role(["PATIENT", "DOCTOR", "PHARMACIST", "ADMIN"]))):
+async def submit_medicine(payload: MedicineSubmitRequest, user: dict = Depends(require_role(["ADMIN"]))):
     return medicine_kb.submit_new_medicine(
         brand_name=payload.brand_name, generic_name=payload.generic_name, strength=payload.strength,
         strength_mg=payload.strength_mg, formulation=payload.formulation, route=payload.route,
