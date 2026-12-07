@@ -28,6 +28,7 @@ const ROLE_META: Record<Role, { title: string; person: string; detail: string; i
 export default function AppShell<T extends string>({
   role,
   nav,
+  modules,
   active,
   onNavigate,
   topRight,
@@ -35,6 +36,7 @@ export default function AppShell<T extends string>({
 }: {
   role: Role;
   nav: NavItem<T>[];
+  modules?: NavItem<T>[];
   active: T;
   onNavigate: (id: T) => void;
   topRight?: React.ReactNode;
@@ -64,7 +66,7 @@ export default function AppShell<T extends string>({
   const meta = signedIn && signedIn.role === role
     ? { ...base, person: signedIn.name, initials: signedIn.name.replace(/^Dr\.\s*/, '').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() }
     : base;
-  const activeItem = nav.find((n) => n.id === active);
+  const activeItem = nav.find((n) => n.id === active) || modules?.find((m) => m.id === active);
 
   const sidebar = (
     <div className="flex h-full flex-col">
@@ -119,6 +121,9 @@ export default function AppShell<T extends string>({
         })}
 
         <div className="my-3 mx-3 border-t border-zinc-100" />
+        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          Clinical Modules
+        </div>
         <button
           type="button"
           onClick={() => {
@@ -130,6 +135,27 @@ export default function AppShell<T extends string>({
           <PlayCircle className="h-[18px] w-[18px] text-brand-600" />
           <span>Guided Product Tour</span>
         </button>
+        {modules?.map((m) => {
+          const Icon = m.icon;
+          const isActive = m.id === active;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                onNavigate(m.id);
+                setMobileOpen(false);
+              }}
+              className={cx(
+                'flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium transition',
+                isActive ? 'bg-brand-50 text-brand-700' : 'text-zinc-600 hover:bg-zinc-100 hover:text-ink',
+              )}
+            >
+              <Icon className={cx('h-[18px] w-[18px] shrink-0', isActive ? 'text-brand-600' : 'text-zinc-500')} />
+              <span className="truncate">{m.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       <div className="border-t border-zinc-100 p-3">

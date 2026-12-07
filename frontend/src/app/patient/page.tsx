@@ -81,12 +81,15 @@ export default function PatientPage() {
 
   const nav: NavItem<Section>[] = [
     { id: 'today', label: "Today's visit", icon: Ticket, hint: 'Token, record access and prescriptions' },
-    { id: 'opd_queue', label: 'My OPD Wait Time', icon: Clock, hint: 'Live token status and estimated wait time' },
-    { id: 'rx', label: 'Upload Prescription', icon: Pill, hint: 'Scan your prescription and check medicine safety' },
     { id: 'studio', label: 'Ask my care assistant', icon: Sparkles, hint: 'Questions about your care, costs or symptoms' },
     { id: 'home', label: 'Home', icon: Home, badge: notifications.length, hint: 'Your care at a glance' },
     { id: 'visits', label: 'My visits', icon: CalendarDays, hint: t.visitCalendarTitle },
     { id: 'coverage', label: 'Insurance & costs', icon: ShieldCheck, hint: t.insuranceComparisonSub },
+  ];
+
+  const modules: NavItem<Section>[] = [
+    { id: 'opd_queue', label: 'My OPD Wait Time', icon: Clock, hint: 'Live token status and estimated wait time' },
+    { id: 'rx', label: 'Upload Prescription', icon: Pill, hint: 'Scan your prescription and check medicine safety' },
   ];
 
   const langPicker = (
@@ -101,7 +104,7 @@ export default function PatientPage() {
   );
 
   return (
-    <AppShell role="PATIENT" nav={nav} active={section} onNavigate={setSection} topRight={langPicker}>
+    <AppShell role="PATIENT" nav={nav} modules={modules} active={section} onNavigate={setSection} topRight={langPicker}>
       {ringing && !activeCall && (
         <div className="mb-6 flex flex-col gap-4 rounded-2xl border border-ai-200 bg-ai-50 p-5 sm:flex-row sm:items-center animate-slide-up">
           <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-ai-600 text-white">

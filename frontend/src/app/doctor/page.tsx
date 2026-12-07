@@ -122,12 +122,15 @@ export default function DoctorPage() {
 
   const nav: NavItem<Section>[] = [
     { id: 'opd', label: 'OPD consults', icon: Stethoscope, hint: 'Queue, consented records and safety-checked prescriptions' },
-    { id: 'opd_queue', label: 'My OPD Queue', icon: Clock, hint: 'Upcoming OPD patients assigned to you today' },
-    { id: 'rx', label: 'Write & Check Rx', icon: Pill, hint: 'Create prescriptions with allergy & dosage checks' },
     { id: 'studio', label: 'Agentic Studio', icon: Sparkles, hint: 'Ask, book, order and run your clinical agents in one place' },
     { id: 'today', label: 'Today', icon: ClipboardCheck, badge: notifications.length, hint: 'Readiness, upcoming surgeries and notifications' },
     { id: 'schedule', label: 'Schedule', icon: CalendarDays, hint: 'Your week' },
     { id: 'patient', label: 'Patient chart', icon: HeartPulse, hint: 'Vitals and performance' },
+  ];
+
+  const modules: NavItem<Section>[] = [
+    { id: 'opd_queue', label: 'My OPD Queue', icon: Clock, hint: 'Upcoming OPD patients assigned to you today' },
+    { id: 'rx', label: 'Write & Check Rx', icon: Pill, hint: 'Create prescriptions with allergy & dosage checks' },
   ];
 
   const quickActions = (
@@ -147,7 +150,7 @@ export default function DoctorPage() {
   const upcoming = surgeries.filter((s) => s.doctor_id === DOCTOR.id || !s.doctor_id).slice(0, 6);
 
   return (
-    <AppShell role="DOCTOR" nav={nav} active={section} onNavigate={setSection}>
+    <AppShell role="DOCTOR" nav={nav} modules={modules} active={section} onNavigate={setSection}>
       {section === 'opd' && <DoctorConsultHub />}
 
       {section === 'opd_queue' && <OpdWorkspace embedded forcedRole="DOCTOR" />}

@@ -55,8 +55,6 @@ export default function AdminPage() {
 
   const nav: NavItem<Section>[] = [
     { id: 'studio', label: 'Agentic Studio', icon: Sparkles, hint: 'Ask for anything — the studio uses every admin tool for you' },
-    { id: 'opd_queue', label: 'OPD Queue & Wait-Time', icon: Clock, hint: 'Live tokens, wait predictions & doctor rebalancing' },
-    { id: 'medicines', label: 'Medicine Catalogue', icon: Pill, hint: 'Add new medicines & review prescriptions' },
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: otRequests.length, hint: 'Capacity, approvals and roster' },
     { id: 'patients', label: 'Patients', icon: Users, hint: 'Directory and AI-assisted intake' },
     { id: 'claims', label: 'Claims & policy', icon: FileText, hint: 'Multi-agent claim validation with voice follow-up' },
@@ -64,8 +62,13 @@ export default function AdminPage() {
     { id: 'activity', label: 'Activity', icon: Activity, hint: 'Event stream and audit trail' },
   ];
 
+  const modules: NavItem<Section>[] = [
+    { id: 'opd_queue', label: 'OPD Queue & Wait-Time', icon: Clock, hint: 'Live tokens, wait predictions & doctor rebalancing' },
+    { id: 'medicines', label: 'Medicine Catalogue', icon: Pill, hint: 'Add new medicines & review prescriptions' },
+  ];
+
   return (
-    <AppShell role="ADMIN" nav={nav} active={section} onNavigate={setSection}>
+    <AppShell role="ADMIN" nav={nav} modules={modules} active={section} onNavigate={setSection}>
       {section === 'studio' && (
         <AgenticStudio
           role="ADMIN"
