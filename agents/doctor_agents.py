@@ -30,51 +30,27 @@ logger = logging.getLogger("doctor_agents")
 llm = get_llm(temperature=0.1)
 
 
-# --- REDIS MEMORY CACHE MANAGER ---
+# --- IN-MEMORY TTL CACHE MANAGER ---
 
-class RedisMemoryCache:
-    """Redis Cache Manager with local fallback for instant query responses"""
-    
+class InMemoryCache:
+    """Lightweight in-memory TTL cache for instant query responses."""
+
     def __init__(self):
-        self.redis_client = None
         self.local_cache = {}
-        try:
-            import redis
-            r = redis.Redis(host='localhost', port=6379, db=0, socket_timeout=1)
-            r.ping()
-            self.redis_client = r
-            logger.info("Connected to Redis Server on localhost:6379")
-        except Exception as e:
-            logger.info(f"Local Redis server not active. Operating with In-Memory Redis Cache fallback.")
 
     def get(self, key: str) -> Optional[str]:
-        if self.redis_client:
-            try:
-                val = self.redis_client.get(key)
-                return val.decode('utf-8') if val else None
-            except Exception:
-                pass
-        
-        # In-memory fallback check
         if key in self.local_cache:
             val, expiry = self.local_cache[key]
             if time.time() < expiry:
                 return val
-            else:
-                del self.local_cache[key]
+            del self.local_cache[key]
         return None
 
     def set(self, key: str, value: str, ttl_seconds: int = 300):
-        if self.redis_client:
-            try:
-                self.redis_client.setex(key, ttl_seconds, value)
-                return
-            except Exception:
-                pass
-        
         self.local_cache[key] = (value, time.time() + ttl_seconds)
 
-redis_cache = RedisMemoryCache()
+
+redis_cache = InMemoryCache()
 
 
 # --- 1. SURGERY READINESS COORDINATOR AGENT ---

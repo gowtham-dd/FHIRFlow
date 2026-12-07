@@ -38,7 +38,6 @@ dependencies = [
     "langsmith",
     "deepeval",
     "langchain-ollama",
-    "redis>=8.1.0",
 ]
 
 [tool.setuptools.packages.find]
