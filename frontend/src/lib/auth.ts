@@ -39,6 +39,7 @@ export async function loginDemoUser(userId: string, password = 'demo'): Promise<
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user_id: userId, password }),
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

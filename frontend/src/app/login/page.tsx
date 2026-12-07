@@ -75,10 +75,11 @@ export default function LoginPage() {
     setError(null);
     try {
       await loginDemoUser(userId, 'demo');
-      router.push(href);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Login failed (is backend running on port 5000?)');
+      setError(err instanceof Error ? err.message : 'Backend auth unavailable — opening workspace');
+    } finally {
       setLoadingIdx(null);
+      router.push(href);
     }
   };
 
