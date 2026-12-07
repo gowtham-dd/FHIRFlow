@@ -234,15 +234,27 @@ export default function OpdQueuePage() {
 
   const docName = (id: string) => doctors.find((d) => d.doctor_id === id)?.doctor_name || id;
 
+  const dashboardHref =
+    user?.role === 'ADMIN' ? '/admin'
+    : user?.role === 'DOCTOR' ? '/doctor'
+    : user?.role === 'PATIENT' ? '/patient'
+    : '/login';
+
   return (
     <div className="min-h-screen bg-zinc-50 px-6 py-8">
       <div className="mx-auto max-w-6xl space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <Link href="/login" className="inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900">
-              <ArrowLeft className="h-4 w-4" /> Workspaces
-            </Link>
+            <div className="flex items-center gap-3 text-sm">
+              <Link href={dashboardHref} className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-zinc-900">
+                <ArrowLeft className="h-4 w-4" /> Back to {user?.role === 'PATIENT' ? 'My Care' : user?.role === 'DOCTOR' ? 'Doctor Dashboard' : user?.role === 'ADMIN' ? 'Admin Dashboard' : 'Workspaces'}
+              </Link>
+              <span className="text-zinc-300">|</span>
+              <Link href="/pharmacist" className="text-xs font-medium text-emerald-700 hover:underline">
+                {user?.role === 'PATIENT' ? 'Upload Prescription' : 'Prescription Safety'}
+              </Link>
+            </div>
             <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
               {user?.role === 'PATIENT'
                 ? 'My OPD Wait Time & Token'

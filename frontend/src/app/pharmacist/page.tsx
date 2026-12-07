@@ -396,15 +396,31 @@ export default function SafeRxPharmacistPage() {
     }
   };
 
+  const dashboardHref =
+    user?.role === 'ADMIN' ? '/admin'
+    : user?.role === 'DOCTOR' ? '/doctor'
+    : user?.role === 'PATIENT' ? '/patient'
+    : '/login';
+
   return (
     <div className="min-h-screen bg-zinc-50 px-6 py-8">
       <div className="mx-auto max-w-6xl space-y-6">
         {/* Header + Clean Role Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <Link href="/login" className="inline-flex items-center gap-1.5 text-sm text-zinc-500 hover:text-zinc-900">
-              <ArrowLeft className="h-4 w-4" /> Workspaces
-            </Link>
+            <div className="flex items-center gap-3 text-sm">
+              <Link href={dashboardHref} className="inline-flex items-center gap-1.5 font-medium text-zinc-700 hover:text-zinc-900">
+                <ArrowLeft className="h-4 w-4" /> Back to {user?.role === 'PATIENT' ? 'My Care' : user?.role === 'DOCTOR' ? 'Doctor Dashboard' : user?.role === 'ADMIN' ? 'Admin Dashboard' : 'Workspaces'}
+              </Link>
+              {user?.role !== 'PHARMACIST' && (
+                <>
+                  <span className="text-zinc-300">|</span>
+                  <Link href="/opd" className="text-xs font-medium text-violet-700 hover:underline">
+                    {user?.role === 'PATIENT' ? 'My OPD Wait Time' : 'OPD Queue'}
+                  </Link>
+                </>
+              )}
+            </div>
             <h1 className="mt-1 text-2xl font-semibold text-zinc-900">
               Prescription Safety &amp; Pharmacy Desk
             </h1>
@@ -465,16 +481,29 @@ export default function SafeRxPharmacistPage() {
                   {(user?.role === 'PHARMACIST' || user?.role === 'PATIENT') && (
                     <input value={prescriberId} onChange={(e) => setPrescriberId(e.target.value)} placeholder="Prescribing Doctor ID (e.g. doc001)" className="w-full rounded-lg border px-2 py-1.5 text-xs" />
                   )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setRxFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs"
-                  />
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 px-4 py-5 text-center transition hover:border-emerald-500 hover:bg-emerald-50">
+                    <Upload className="h-5 w-5 text-emerald-600" />
+                    <span className="text-xs font-semibold text-zinc-800">
+                      {rxFile ? `Selected: ${rxFile.name}` : 'Click to Choose Prescription Photo (JPG / PNG)'}
+                    </span>
+                    <span className="text-[11px] text-zinc-500">Reads medicines, strengths &amp; Before/After Food ticks</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setRxFile(e.target.files?.[0] || null)}
+                      className="hidden"
+                    />
+                  </label>
                   <button
                     type="submit"
-                    disabled={!rxFile || uploading}
-                    className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                    disabled={uploading}
+                    onClick={(e) => {
+                      if (!rxFile) {
+                        e.preventDefault();
+                        setMsg('Please choose a prescription photo first.');
+                      }
+                    }}
+                    className="w-full rounded-lg bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     {uploading ? 'Reading prescription...' : 'Upload & Check Safety'}
                   </button>
