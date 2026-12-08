@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IDEATHON 2026 — FHIRFlow 2.0 (Editable Slide Deck)</title>
+  <style>
+    :root {
+      --canvas: #e5e7eb;
+      --slide-bg: #f1f1f1;
+      --card: #ffffff;
+      --ink: #202124;
+      --muted: #5f6368;
+      --border: #dadce0;
+      --blue: #4285f4;
+      --blue-soft: #c4ecfa;
+      --red: #ea4335;
+      --red-soft: #f8d7da;
+      --green: #34a853;
+      --green-soft: #c9f5c9;
+      --yellow: #f9ab00;
+      --yellow-soft: #ffe8a3;
+      --mono: 'Courier New', Consolas, monospace;
+      --sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--sans);
+    }
+
+    /* Sticky Editor Toolbar (hidden when printing/exporting PDF) */
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 20px;
+      background: #202124;
+      color: #ffffff;
+      font-size: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    }
+    .toolbar .left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .toolbar .dots { display: inline-flex; gap: 4px; }
+    .toolbar .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+    .toolbar .nav-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+    .toolbar a.pill {
+      color: #e8eaed;
+      text-decoration: none;
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: #303134;
+    }
+    .toolbar a.pill:hover { background: var(--blue); color: #fff; }
+    .toolbar .actions { display: flex; gap: 8px; }
+    .toolbar button {
+      border: 1px solid #5f6368;
+      background: #303134;
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toolbar button.primary { background: var(--blue); border-color: var(--blue); }
+    .toolbar button:hover { opacity: 0.92; }
+
+    .deck {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+      padding: 28px 16px 64px;
+    }
+
+    /* 16:9 Slide Frame matching 10in x 5.625in PPTX */
+    .slide {
+      width: 1000px;
+      height: 562.5px;
+      background: var(--slide-bg);
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12);
+      padding: 24px 32px 22px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      outline: none;
+    }
+    .slide:focus-within { box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.4), 0 12px 30px rgba(0, 0, 0, 0.12); }
+
+    /* Subtle GDG dot-grid background */
+    .slide::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(#d2d5db 1px, transparent 1px);
+      background-size: 18px 18px;
+      opacity: 0.55;
+      pointer-events: none;
+    }
+    .slide > * { position: relative; z-index: 1; }
+
+    /* Slide Header */
+    .s-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      border-bottom: 1.5px solid #d2d5db;
+      padding-bottom: 8px;
+    }
+    .s-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    .s-title {
+      margin: 2px 0 0;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .s-num-wrap { display: flex; align-items: center; gap: 8px; }
+    .s-dots { display: flex; gap: 4px; }
+    .s-dots span { width: 7px; height: 7px; border-radius: 999px; }
+    .s-num {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      background: var(--card);
+      border: 1.5px solid var(--ink);
+      border-radius: 6px;
+      padding: 2px 9px;
+    }
+
+    /* Common Helpers */
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1.5px solid var(--ink);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .pill-tag {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--ink);
+    }
+    .bg-blue { background: var(--blue-soft); }
+    .bg-red { background: var(--red-soft); }
+    .bg-green { background: var(--green-soft); }
+    .bg-yellow { background: var(--yellow-soft); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+
+    /* Slide 1 Cover */
+    .cover {
+      justify-content: space-between;
+      padding: 36px 44px;
+    }
+    .cover-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .cover-center {
+      background: var(--card);
+      border: 2px solid var(--ink);
+      border-radius: 14px;
+      padding: 34px 40px;
+      box-shadow: 6px 6px 0 var(--ink);
+    }
+    .cover-center h1 {
+      margin: 0;
+      font-size: 56px;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      font-family: var(--mono);
+    }
+    .cover-center .year {
+      display: inline-block;
+      margin-top: 8px;
+      background: var(--yellow-soft);
+      border: 1.5px solid var(--ink);
+      padding: 2px 14px;
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 700;
+    }
+    .cover-sub {
+      margin-top: 14px;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .cover-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; background: var(--card); }
+    th, td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+    th { background: #f8f9fa; font-family: var(--mono); font-size: 11px; }
+
+    /* Footer bar inside slides */
+    .s-foot {
+      margin-top: auto;
+      padding-top: 8px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    ul.tight { margin: 6px 0 0; padding-left: 16px; font-size: 11.5px; line-height: 1.45; }
+    ul.tight li { margin-bottom: 4px; }
+
+    /* Print to 16:9 PDF */
+    @page { size: 13.333in 7.5in; margin: 0; }
+    @media print {
+      .toolbar { display: none !important; }
+      body { background: #fff; }
+      .deck { padding: 0; gap: 0; }
+      .slide {
+        width: 100vw;
+        height: 100vh;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        page-break-after: always;
+        break-after: page;
+      }
+      .slide:last-child { page-break-after: auto; break-after: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="left">
+      <div class="dots">
+        <span class="dot" style="background: var(--blue)"></span>
+        <span class="dot" style="background: var(--red)"></span>
+        <span class="dot" style="background: var(--yellow)"></span>
+        <span class="dot" style="background: var(--green)"></span>
+      </div>
+      <strong>FHIRFlow 2.0 · IDEATHON 2026 Deck</strong>
+      <div class="nav-pills">
+        <a class="pill" href="#s1">1</a><a class="pill" href="#s2">2</a><a class="pill" href="#s3">3</a>
+        <a class="pill" href="#s4">4</a><a class="pill" href="#s5">5</a><a class="pill" href="#s6">6</a>
+        <a class="pill" href="#s7">7</a><a class="pill" href="#s8">8</a><a class="pill" href="#s9">9</a>
+        <a class="pill" href="#s10">10</a><a class="pill" href="#s11">11</a>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" onclick="toggleEdit(this)">Editing: ON</button>
+      <button type="button" onclick="downloadHtml()">Save HTML</button>
+      <button type="button" class="primary" onclick="window.print()">Print / Save PDF</button>
+    </div>
+  </div>
+
+  <div id="deck" class="deck" contenteditable="true">
+
+    <!-- SLIDE 1: COVER -->
+    <section id="s1" class="slide cover">
+      <div class="cover-top">
+        <span>// GDG on Campus SKASC</span>
+        <span>Sri Krishna Arts and Science College</span>
+      </div>
+      <div class="cover-center">
+        <h1>IDEATHON</h1>
+        <div class="year">2026</div>
+        <div class="cover-sub">FHIRFlow 2.0 — Unified Outpatient Visit &amp; Medication Safety OS</div>
+        <p style="margin: 10px 0 0; font-size: 13px; color: var(--muted);">
+          PSID-01: Smart OPD Queue Intelligence &nbsp;·&nbsp; PSID-02: SafeRx Prescription Digitizer &amp; Drug Safety Guard
+        </p>
+      </div>
+      <div class="cover-bottom">
+        <span>Ideate. Innovate. Impact.</span>
+        <div class="s-dots">
+          <span style="background: var(--blue)"></span><span style="background: var(--red)"></span>
+          <span style="background: var(--yellow)"></span><span style="background: var(--green)"></span>
+        </div>
+        <span>Project Submission</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: TEAM DETAILS -->
+    <section id="s2" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Team Details</h2>
+        </div>
+        <div class="s-num-wrap">
+          <div class="s-dots"><span style="background:var(--blue)"></span><span style="background:var(--red)"></span><span style="background:var(--yellow)"></span><span style="background:var(--green)"></span></div>
+          <div class="s-num">2</div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top: 10px; gap: 16px;">
+        <div class="card bg-red">
+          <span class="pill-tag" style="background:#fff">a</span>
+          <div style="margin-top:10px; font-size:15px;"><strong>Team ID:</strong> [Team ID]</div>
+        </div>
+        <div class="card bg-blue">
+          <span class="pill-tag" style="background:#fff">b</span>
+          <div style="margin-top:10px; font-size:15px;"><strong>Team name:</strong> [Team Name]</div>
+        </div>
+        <div class="card bg-green">
+          <span class="pill-tag" style="background:#fff">c</span>
+          <div style="margin-top:10px; font-size:15px;"><strong>Team leader name:</strong> [Team Leader Name]</div>
+        </div>
+        <div class="card bg-yellow">
+          <span class="pill-tag" style="background:#fff">d</span>
+          <div style="margin-top:10px; font-size:15px;"><strong>Problem Statement:</strong> PSID-01 &amp; PSID-02 · Unified Outpatient Visit &amp; Medication Safety OS</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 18px;">
+        <div class="mono" style="font-size:11px; font-weight:700; color:var(--muted)">// SUBMISSION FOCUS</div>
+        <p style="margin:6px 0 0; font-size:13px;">
+          One shared Security, Encounter, Audit, and Admin Assistant Spine inside FastAPI + Next.js + Google Gemini — unifying OPD Queue Management (PSID-01) and SafeRx Medication Safety (PSID-02).
+        </p>
+      </div>
+      <div class="s-foot"><span>FHIRFlow 2.0 · Unified Outpatient Visit &amp; Medication Safety OS</span><span>GDG SKASC</span></div>
+    </section>
+
+    <!-- SLIDE 3: PROBLEM & SOLUTION -->
+    <section id="s3" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Brief about your solution and problem statement addressing</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">3</div></div>
+      </div>
+
+      <div class="mono" style="font-size:11px; font-weight:700; color:var(--red);">// THE PROBLEM · One OPD visit. Three broken handoffs.</div>
+      <div class="grid-3" style="margin-top: 6px;">
+        <div class="card bg-blue">
+          <strong style="font-size:13px;">Before consultation</strong>
+          <p style="margin:4px 0 0; font-size:11.5px;">Patients wait hours with no visibility into when they will be seen; walk-ins pile up behind late doctors.</p>
+        </div>
+        <div class="card bg-yellow">
+          <strong style="font-size:13px;">During consultation</strong>
+          <p style="margin:4px 0 0; font-size:11.5px;">Disconnected apps break patient context between check-in, doctor consultation, and pharmacy dispensing.</p>
+        </div>
+        <div class="card bg-red">
+          <strong style="font-size:13px;">After consultation</strong>
+          <p style="margin:4px 0 0; font-size:11.5px;">Handwritten prescriptions get misread; food timings, drug interactions, and allergies go unchecked.</p>
+        </div>
+      </div>
+
+      <div class="mono" style="font-size:11px; font-weight:700; color:var(--green); margin-top: 14px;">// OUR SOLUTION · FHIRFlow 2.0: one plug-in for the whole visit</div>
+      <div class="card" style="margin-top: 6px;">
+        <p style="margin:0; font-size:12px;">
+          A Clinical Visit OS that hospitals add to their existing HMS (or run standalone). It predicts OPD wait times and rebalances queues (<strong>PSID-01</strong>), scans handwritten prescriptions with Gemini Vision + safety guardrail, and runs deterministic allergy, dosage &amp; interaction checks against a 137-entry medicine KB (<strong>PSID-02</strong>).
+        </p>
+        <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="pill-tag bg-blue">PSID-01 · OPD Queue</span>
+          <span class="mono" style="font-size:11px;">→</span>
+          <span class="pill-tag bg-green">PSID-02 · SafeRx</span>
+          <span class="mono" style="font-size:11px;">→</span>
+          <span class="pill-tag bg-yellow">AI reads &amp; extracts · Rules decide safety · Clinicians sign off</span>
+        </div>
+      </div>
+      <div class="s-foot"><span>AI reads &amp; summarizes → Rules decide safety &amp; access → Clinicians sign off</span><span>PSID-01 · PSID-02</span></div>
+    </section>
+
+    <!-- SLIDE 4: OPPORTUNITIES -->
+    <section id="s4" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Opportunities</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">4</div></div>
+      </div>
+
+      <div class="grid-2" style="gap: 16px;">
+        <div>
+          <div class="mono" style="font-size:11px; font-weight:700; margin-bottom:6px;">a. How is it different from existing ideas?</div>
+          <table>
+            <thead>
+              <tr><th>Dimension</th><th>Typical tools</th><th style="background:var(--green-soft)">FHIRFlow 2.0</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Scope</strong></td><td>One problem per app</td><td>Whole visit, one login</td></tr>
+              <tr><td><strong>Setup</strong></td><td>Replace the HMS</td><td>Plugs into existing HMS</td></tr>
+              <tr><td><strong>AI role</strong></td><td>AI decides (black box)</td><td>AI reads, rules decide</td></tr>
+              <tr><td><strong>Safety</strong></td><td>Guessing unclear handwriting</td><td>90% confidence gate + guardrail</td></tr>
+              <tr><td><strong>Data</strong></td><td>Locked-in formats</td><td>FHIR R4 standard</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:9px;">
+          <div class="mono" style="font-size:11px; font-weight:700;">b. How will it solve the problem?</div>
+          <div class="card bg-blue" style="padding:10px 12px;">
+            <strong style="font-size:12.5px;">Shorter, predictable waits</strong>
+            <p style="margin:2px 0 0; font-size:11.5px;">Live wait time per token, Twilio SMS/WhatsApp alerts, and walk-ins moved to a free peer doctor when one runs late.</p>
+          </div>
+          <div class="card bg-green" style="padding:10px 12px;">
+            <strong style="font-size:12.5px;">Safer prescriptions &amp; food timings</strong>
+            <p style="margin:2px 0 0; font-size:11.5px;">Gemini scans Rx photos (blocking non-Rx images), extracts Before/After Food ticks, flags &lt;90% fields, and verifies against 137 medicines.</p>
+          </div>
+          <div class="card bg-yellow" style="padding:10px 12px;">
+            <strong style="font-size:12.5px;">Admin Assistant &amp; Guided Demo</strong>
+            <p style="margin:2px 0 0; font-size:11.5px;">Role-separated portals (Admin, Doctor, Patient) with sidebar modules and live interactive tour.</p>
+          </div>
+        </div>
+      </div>
+      <div class="s-foot"><span>Comparison &amp; Impact</span><span>PSID-01 · PSID-02</span></div>
+    </section>
+
+    <!-- SLIDE 5: FEATURES -->
+    <section id="s5" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">List of features offered by the solution</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">5</div></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card bg-blue">
+          <div class="mono" style="font-size:10.5px; font-weight:700;">// BEFORE · PSID-01</div>
+          <h3 style="margin:4px 0 6px; font-size:14px;">Smart OPD Queue</h3>
+          <ul class="tight">
+            <li>Booked + walk-in tokens</li>
+            <li>Predicted wait per patient (ETL + Ridge)</li>
+            <li>Auto-rebalance when doctor &gt;15m late</li>
+            <li>Twilio SMS / WhatsApp live alerts</li>
+            <li>No-Show handling updates queue ETAs</li>
+          </ul>
+        </div>
+        <div class="card bg-green">
+          <div class="mono" style="font-size:10.5px; font-weight:700;">// AFTER · PSID-02</div>
+          <h3 style="margin:4px 0 6px; font-size:14px;">SafeRx Digitizer</h3>
+          <ul class="tight">
+            <li>Image safety guardrail rejects non-Rx photos</li>
+            <li>Gemini extracts drugs &amp; Before/After Food ticks</li>
+            <li>90% per-field confidence gate</li>
+            <li>Interaction, allergy &amp; dosage checks</li>
+            <li>Admin-controlled 137-entry Medicine KB</li>
+          </ul>
+        </div>
+        <div class="card bg-yellow">
+          <div class="mono" style="font-size:10.5px; font-weight:700;">// WORKSPACE · OPS</div>
+          <h3 style="margin:4px 0 6px; font-size:14px;">Role Portals &amp; Studio</h3>
+          <ul class="tight">
+            <li>Separate Admin, Doctor &amp; Patient portals</li>
+            <li>In-place sidebar switching (no context loss)</li>
+            <li>Doctor digital Rx builder (+ Add Medicine)</li>
+            <li>Admin Assistant &amp; Code Mode dispatcher</li>
+            <li>Interactive Cross-Portal Guided Tour</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <span class="mono" style="font-size:11px; font-weight:700;">SHARED SPINE:</span>
+        <span class="pill-tag">JWT Role Access</span>
+        <span class="pill-tag">Immutable Audit Log</span>
+        <span class="pill-tag">FHIR R4 Export</span>
+        <span class="pill-tag">PII Anonymizer</span>
+        <span class="pill-tag">Event Bus</span>
+      </div>
+      <div class="s-foot"><span>Role-Separated Clinical &amp; Admin Features</span><span>FHIRFlow 2.0</span></div>
+    </section>
+
+    <!-- SLIDE 6: GOOGLE TECHNOLOGIES -->
+    <section id="s6" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Google Technologies used in the solution</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">6</div></div>
+      </div>
+
+      <div class="grid-2" style="gap: 14px;">
+        <div class="card bg-red">
+          <span class="pill-tag" style="background:#fff">PSID-02 · MULTIMODAL</span>
+          <h3 style="margin:8px 0 4px; font-size:15px;">Gemini 3.8 Flash Vision</h3>
+          <p style="margin:0; font-size:12px;">
+            Runs image safety guardrail (blocks non-prescription photos) and extracts structured prescription line items, Before/After Food ticks, and per-field confidence via LangGraph.
+          </p>
+        </div>
+        <div class="card bg-blue">
+          <span class="pill-tag" style="background:#fff">ADMIN · ASSISTANT</span>
+          <h3 style="margin:8px 0 4px; font-size:15px;">Gemini 3.5 Flash</h3>
+          <p style="margin:0; font-size:12px;">
+            Powers the Hospital Assistant &amp; Admin Code Mode tool-calling dispatcher (<code>studio_agent.py</code>) across all platform CRUD APIs.
+          </p>
+        </div>
+        <div class="card bg-yellow">
+          <span class="pill-tag" style="background:#fff">PATIENT VOICE</span>
+          <h3 style="margin:8px 0 4px; font-size:15px;">Gemini Live API (3.1 Flash Live)</h3>
+          <p style="margin:0; font-size:12px;">
+            Real-time bidirectional voice assistant (<code>voice_live.py</code>) answering patient token, wait-time, and visit questions.
+          </p>
+        </div>
+        <div class="card bg-green">
+          <span class="pill-tag" style="background:#fff">DEPLOYMENT</span>
+          <h3 style="margin:8px 0 4px; font-size:15px;">Google Cloud Run + Firebase Hosting</h3>
+          <p style="margin:0; font-size:12px;">
+            Containerized FastAPI backend and Next.js role portals; each hospital scales cleanly on its own tenant boundary.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 14px; background: #fff;">
+        <div class="mono" style="font-size:11px; font-weight:700;">
+          Guardrails on every Gemini call: PII is anonymized before sending · Non-Rx photos are blocked · Gemini never makes the final clinical or safety decision
+        </div>
+      </div>
+      <div class="s-foot"><span>GDG SKASC Ideathon 2026 · Google Stack</span><span>Gemini + Cloud Run</span></div>
+    </section>
+
+    <!-- SLIDE 7: PROCESS FLOW -->
+    <section id="s7" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Process flow diagram or Use-case diagram</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">7</div></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card bg-blue">
+          <div class="mono" style="font-size:11px; font-weight:700;">// 01 BEFORE · OPD Queue</div>
+          <ol class="tight" style="padding-left:18px; margin-top:8px;">
+            <li><strong>Check-in &amp; token issued</strong><br/><span class="muted">Admin / HMS Connector</span></li>
+            <li><strong>Wait predicted + SMS/WhatsApp alert</strong><br/><span class="muted">Patient notified live</span></li>
+            <li><strong>Doctor late? Walk-ins rebalanced</strong><br/><span class="muted">System proposal + staff approval</span></li>
+          </ol>
+        </div>
+        <div class="card bg-yellow">
+          <div class="mono" style="font-size:11px; font-weight:700;">// 02 DURING · Consultation</div>
+          <ol class="tight" style="padding-left:18px; margin-top:8px;" start="4">
+            <li><strong>Doctor views upcoming queue</strong><br/><span class="muted">Doctor OPD workspace</span></li>
+            <li><strong>Digital Rx written (+ Add Medicine)</strong><br/><span class="muted">Allergies &amp; interactions checked</span></li>
+            <li><strong>Visit completed → ETL recorded</strong><br/><span class="muted">Wait model learns actual times</span></li>
+          </ol>
+        </div>
+        <div class="card bg-green">
+          <div class="mono" style="font-size:11px; font-weight:700;">// 03 AFTER · SafeRx</div>
+          <ol class="tight" style="padding-left:18px; margin-top:8px;" start="7">
+            <li><strong>Patient uploads Rx photo</strong><br/><span class="muted">Guardrail + split-screen scan UI</span></li>
+            <li><strong>Field &lt; 90%? Doctor confirms</strong><br/><span class="muted">Confidence gate + KB comparison</span></li>
+            <li><strong>Safety rules &amp; Pharmacist sign-off</strong><br/><span class="muted">Verified dispensing</span></li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
+        <div class="mono" style="font-size:11px; font-weight:700;">
+          Output: FHIR R4 Bundle (Appointment, Encounter, MedicationRequest, AuditEvent) · every action writes an immutable AuditEvent
+        </div>
+      </div>
+      <div class="s-foot"><span>End-to-End Clinical Workflow</span><span>PSID-01 → PSID-02</span></div>
+    </section>
+
+    <!-- SLIDE 8: WIREFRAMES / MOCKS -->
+    <section id="s8" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Wireframes / Mock diagrams of the proposed solution</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">8</div></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card" style="background:#f0fdf4;">
+          <span class="pill-tag bg-green">PATIENT · TOKEN SMS / WHATSAPP</span>
+          <div style="margin-top:8px; font-size:12px;">
+            <strong>FHIRFlow OPD</strong><br/>
+            Hi Aarav, your token is <code>CARD-104</code><br/>
+            Estimated wait: <strong>~12 min</strong><br/>
+            <span class="muted" style="font-size:11px;">Dr. Rao is running late. You've been moved to Room 4.</span>
+          </div>
+        </div>
+        <div class="card" style="background:#eff6ff;">
+          <span class="pill-tag bg-blue">PATIENT · SPLIT SCANNER UI</span>
+          <div style="margin-top:8px; font-size:11.5px;">
+            <strong>Left:</strong> Live prescription photo + laser scan animation<br/>
+            <strong>Right:</strong> Extracted medicines, <code>Before / After Food</code> ticks &amp; safety check result (or guardrail block).
+          </div>
+        </div>
+        <div class="card" style="background:#fffbeb;">
+          <span class="pill-tag bg-yellow">PHARMACIST / DOCTOR · REVIEW</span>
+          <div style="margin-top:8px; font-size:11.5px;">
+            <code>Ecosprin → Aspirin 150 mg</code> (96%)<br/>
+            <code>Dolo → Paracetamol 650 mg</code> (freq 67% ⚠)<br/>
+            <span style="color:var(--red); font-weight:700;">HIGH:</span> Aspirin + Warfarin bleeding risk<br/>
+            <strong>[Verify &amp; sign off]</strong> · <strong>[Reject]</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
+        <div class="mono" style="font-size:11px; font-weight:700;">SIDEBAR-INTEGRATED ROLE PORTALS</div>
+        <p style="margin:4px 0 0; font-size:12px;">
+          Admin, Doctor, and Patient each get a dedicated sidebar workspace where OPD Queue and SafeRx open inline without losing navigation context.
+        </p>
+      </div>
+      <div class="s-foot"><span>UI &amp; Notification Wireframes</span><span>FHIRFlow 2.0</span></div>
+    </section>
+
+    <!-- SLIDE 9: ARCHITECTURE -->
+    <section id="s9" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Architecture diagram of the proposed solution</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">9</div></div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div class="card" style="padding:8px 12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <strong class="mono" style="font-size:11px;">USERS:</strong>
+          <span class="pill-tag">Patient</span><span class="pill-tag">Doctor</span><span class="pill-tag">Admin</span><span class="pill-tag">Pharmacist</span><span class="pill-tag">OPD Desk</span>
+          <strong class="mono" style="font-size:11px; margin-left:8px;">CHANNELS:</strong>
+          <span class="pill-tag bg-blue">Next.js Portals</span><span class="pill-tag bg-green">Twilio SMS/WhatsApp</span><span class="pill-tag bg-yellow">HMS Connector</span>
+        </div>
+
+        <div class="card" style="padding:8px 12px; text-align:center; background:#f8f9fa;">
+          <strong class="mono" style="font-size:11.5px;">FastAPI Gateway · HS256 JWT Auth · Role-Based Access Check on Every Route</strong>
+        </div>
+
+        <div class="grid-2" style="gap:10px;">
+          <div class="card bg-blue" style="padding:10px 12px;">
+            <strong style="font-size:13px;">PSID-01 · OPD Queue Engine</strong>
+            <p style="margin:4px 0 0; font-size:11.5px;">Wait predictor (<code>wait_model.joblib</code>) · Rebalancer · Twilio notifier · No-Show recalculation</p>
+          </div>
+          <div class="card bg-green" style="padding:10px 12px;">
+            <strong style="font-size:13px;">PSID-02 · SafeRx Engine</strong>
+            <p style="margin:4px 0 0; font-size:11.5px;">Image guardrail · LangGraph OCR · 90% confidence gate · 137-drug KB · Safety rules</p>
+          </div>
+        </div>
+
+        <div class="card bg-yellow" style="padding:8px 12px; font-size:11.5px;">
+          <strong>Shared Spine:</strong> AuditEvent log · Event bus · PII anonymizer + guardrails · FHIR R4 API · SQLite WAL (→ PostgreSQL)
+        </div>
+
+        <div class="card bg-red" style="padding:8px 12px; font-size:11.5px;">
+          <strong>Google Cloud &amp; AI:</strong> Gemini 3.8 Flash (Rx OCR) · Gemini 3.5 Flash (Admin Studio) · Gemini Live (Patient Voice) · Cloud Run + Firebase
+        </div>
+      </div>
+      <div class="s-foot"><span>System Architecture</span><span>FastAPI + Next.js + Gemini</span></div>
+    </section>
+
+    <!-- SLIDE 10: SNAPSHOTS OF MVP -->
+    <section id="s10" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Snapshots of the MVP</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">10</div></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card bg-blue">
+          <span class="pill-tag" style="background:#fff">PSID-01</span>
+          <h3 style="margin:8px 0 6px; font-size:14px;">Smart OPD Queue</h3>
+          <p style="margin:0; font-size:12px;">Live tokens, predicted ETA, doctor workload, No-Show recalculation, and one-click late-doctor rebalancing inside the sidebar.</p>
+        </div>
+        <div class="card bg-green">
+          <span class="pill-tag" style="background:#fff">PSID-02</span>
+          <h3 style="margin:8px 0 6px; font-size:14px;">SafeRx Split Scanner &amp; Review</h3>
+          <p style="margin:0; font-size:12px;">Patient split-screen Rx photo scanner with safety guardrail, Before/After Food extraction, Doctor Rx writer, and Admin-only Medicine Catalogue.</p>
+        </div>
+        <div class="card bg-yellow">
+          <span class="pill-tag" style="background:#fff">OPS &amp; DEMO</span>
+          <h3 style="margin:8px 0 6px; font-size:14px;">Admin Studio &amp; Auto Demo</h3>
+          <p style="margin:0; font-size:12px;">Hospital Assistant with Code Mode CRUD dispatching plus an animated 6-step Cross-Portal Guided Tour inside the sidebar portals.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
+        <div class="mono" style="font-size:11px; font-weight:700;">LIVE LOCAL ENDPOINTS</div>
+        <p style="margin:4px 0 0; font-size:12px;">
+          Frontend portals at <code>/login</code>, <code>/admin</code>, <code>/doctor</code>, <code>/patient</code> backed by FastAPI + WAL SQLite + Gemini 3.8/3.5/3.1 Flash.
+        </p>
+      </div>
+      <div class="s-foot"><span>Working MVP Modules</span><span>FHIRFlow 2.0</span></div>
+    </section>
+
+    <!-- SLIDE 11: PLUG-IN & FUTURE DEVELOPMENT -->
+    <section id="s11" class="slide">
+      <div class="s-head">
+        <div>
+          <div class="s-tag">// IDEATHON 2026</div>
+          <h2 class="s-title">Additional Details / Future Development</h2>
+        </div>
+        <div class="s-num-wrap"><div class="s-num">11</div></div>
+      </div>
+
+      <div class="mono" style="font-size:11px; font-weight:700; color:var(--blue);">// PLUG-IN MODEL · Any hospital adds FHIRFlow to what it already runs</div>
+      <div class="card" style="margin-top:6px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span class="pill-tag">Existing HMS / EMR (no replacement)</span>
+        <span class="mono">→</span>
+        <span class="pill-tag bg-yellow">Connector (API · CSV · DB)</span>
+        <span class="mono">→</span>
+        <span class="pill-tag bg-blue">OPD Queue Module</span>
+        <span class="pill-tag bg-green">SafeRx Module</span>
+      </div>
+
+      <div class="grid-3" style="margin-top:12px;">
+        <div class="card bg-blue">
+          <strong class="mono" style="font-size:12px;">1 · Deploy</strong>
+          <p style="margin:4px 0 0; font-size:11.5px;">One Docker container on Cloud Run or the hospital's own server.</p>
+        </div>
+        <div class="card bg-green">
+          <strong class="mono" style="font-size:12px;">2 · Connect</strong>
+          <p style="margin:4px 0 0; font-size:11.5px;">Map doctors, tokens &amp; patients via <code>X-Connector-Key</code>; zero data migration.</p>
+        </div>
+        <div class="card bg-yellow">
+          <strong class="mono" style="font-size:12px;">3 · Switch on</strong>
+          <p style="margin:4px 0 0; font-size:11.5px;">Enable only the modules needed per hospital.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px;">
+        <strong class="mono" style="font-size:11px;">NEXT UPGRADES:</strong>
+        <span style="font-size:12px; margin-left:8px;">
+          ABDM / ABHA health-ID linking · Per-hospital retrained wait ML model · PostgreSQL multi-tenant scale · Tamil &amp; Hindi voice + WhatsApp bot · CDSCO-sourced drug KB
+        </span>
+      </div>
+      <div class="s-foot"><span>Deployment &amp; Roadmap</span><span>GDG SKASC IDEATHON 2026</span></div>
+    </section>
+
+  </div>
+
+  <script>
+    function toggleEdit(btn) {
+      const deck = document.getElementById('deck');
+      const next = deck.getAttribute('contenteditable') !== 'true';
+      deck.setAttribute('contenteditable', String(next));
+      btn.textContent = next ? 'Editing: ON' : 'Editing: OFF';
+    }
+    function downloadHtml() {
+      const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'IDEATION_DOC.html';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+  </script>
+</body>
+</html>
