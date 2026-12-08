@@ -53,7 +53,7 @@ def local_today() -> str:
     return local_now().date().isoformat()
 
 OCR_CONFIDENCE_THRESHOLD = float(os.getenv("FHIRFLOW_OCR_CONFIDENCE_THRESHOLD", "0.90"))
-GEMINI_OCR_MODEL = os.getenv("GEMINI_OCR_MODEL", "gemini-3.8-flash")
+GEMINI_OCR_MODEL = os.getenv("GEMINI_OCR_MODEL", "gemini-3.6-flash")
 SAFERX_KB_VERSION = os.getenv("SAFERX_KB_VERSION", "kb-2026.1")
 OPD_REBALANCE_DELAY_MINS = int(os.getenv("FHIRFLOW_OPD_REBALANCE_DELAY_MINS", "15"))
 

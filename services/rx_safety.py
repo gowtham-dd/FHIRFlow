@@ -232,7 +232,7 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
                 "uncertain_fields (list of field names < 0.90)."
             )
             client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
-            candidate_models = list(dict.fromkeys(["gemini-3.5-flash", GEMINI_OCR_MODEL, "gemini-3.5-flash"]))
+            candidate_models = list(dict.fromkeys([GEMINI_OCR_MODEL, "gemini-3.6-flash", "gemini-3.5-flash"]))
             content = ""
             last_exc = None
             for model_name in candidate_models:
@@ -243,7 +243,10 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
                             types.Part.from_bytes(data=image_bytes, mime_type=mime),
                             prompt_text,
                         ],
-                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            thinking_config=types.ThinkingConfig(thinking_budget=0),
+                        ),
                     )
                     content = resp.text or ""
                     if content:
