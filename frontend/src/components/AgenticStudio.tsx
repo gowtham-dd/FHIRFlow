@@ -74,7 +74,7 @@ function StepRow({ step }: { step: StudioStep }) {
               .join(' · ')}
           </div>
         )}
-        {step.preview && <div className="mt-0.5 text-xs text-zinc-500">→ {step.preview}</div>}
+        {step.preview && <div className="mt-0.5 break-all text-xs text-zinc-500 line-clamp-2">→ {step.preview}</div>}
       </div>
     </li>
   );
@@ -95,7 +95,7 @@ function AssistantTurn({ turn }: { turn: StudioTurn }) {
       </span>
       <div className="min-w-0 flex-1 space-y-2.5">
         {steps.length > 0 && (
-          <div className="rounded-xl border border-ai-100 bg-ai-50/50">
+          <div className="overflow-hidden rounded-xl border border-ai-100 bg-ai-50/50">
             <button
               onClick={() => setOpen((o) => !o)}
               className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] font-medium text-ai-700"
