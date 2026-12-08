@@ -205,6 +205,38 @@ export default function SafeRxWorkspace({
     await loadAll(medQuery);
   };
 
+  const compressRxImage = async (file: File): Promise<File> => {
+    if (file.size <= 350 * 1024) return file;
+    return new Promise((resolve) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const maxDim = 1400;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(file);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) return resolve(file);
+            resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+          },
+          'image/jpeg',
+          0.85,
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+  };
+
   const handleImageUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rxFile) return;
@@ -213,12 +245,13 @@ export default function SafeRxWorkspace({
     setScanResult(null);
     setMsg(null);
     try {
+      const uploadFile = await compressRxImage(rxFile);
       const fd = new FormData();
       fd.append('patient_id', patientId);
       if (user?.role === 'PHARMACIST') fd.append('prescriber_id', prescriberId);
       fd.append('extra_allergies', allergies);
       fd.append('extra_current_meds', currentMeds);
-      fd.append('file', rxFile);
+      fd.append('file', uploadFile);
       const res = await authFetch('/api/prescriptions/upload', { method: 'POST', body: fd });
       const d = await res.json();
       if (res.ok) {

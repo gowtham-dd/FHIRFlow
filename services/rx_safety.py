@@ -231,8 +231,8 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
                 "confidence (object with keys drug_name, strength, dose, route, frequency, duration as floats 0.0-1.0), "
                 "uncertain_fields (list of field names < 0.90)."
             )
-            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
-            candidate_models = list(dict.fromkeys(["gemini-3.5-flash", GEMINI_OCR_MODEL]))
+            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
+            candidate_models = list(dict.fromkeys(["gemini-3.5-flash", GEMINI_OCR_MODEL, "gemini-3.5-flash"]))
             content = ""
             last_exc = None
             for model_name in candidate_models:
