@@ -722,11 +722,6 @@ export default function SafeRxWorkspace({
                       <button type="button" onClick={addRxLine} className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 font-medium text-sky-700 hover:bg-sky-100">
                         + Add Medicine
                       </button>
-                      {user?.role === 'ADMIN' && (
-                        <button type="button" onClick={() => setTab('catalogue')} className="rounded-lg border px-2.5 py-1 font-medium text-zinc-700 hover:bg-zinc-100">
-                          + Add New Medicine to Catalogue
-                        </button>
-                      )}
                     </div>
                   </div>
                   {(() => {
