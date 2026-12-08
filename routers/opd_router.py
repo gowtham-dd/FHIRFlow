@@ -98,6 +98,12 @@ async def update_opd_token_status(token_id: str, payload: UpdateTokenStatusReque
         return opd_service.update_token_status(token_id=token_id, new_status=payload.status, user=user)
 
 
+@router.post("/api/opd/tokens/{token_id}/call-alert")
+async def call_patient_wait_alert(token_id: str, user: dict = Depends(require_role(STAFF))):
+    with http_errors():
+        return opd_service.call_patient_wait_alert(token_id=token_id, user=user)
+
+
 @router.post("/api/opd/doctors/{doctor_id}/delay")
 async def report_doctor_delay(doctor_id: str, payload: DoctorDelayRequest, user: dict = Depends(require_role(STAFF))):
     if user["role"] == "DOCTOR" and user["sub"] != doctor_id:

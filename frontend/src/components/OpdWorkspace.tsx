@@ -11,6 +11,7 @@ import {
   Clock,
   Cpu,
   Database,
+  PhoneCall,
   RefreshCw,
   Shuffle,
   UserPlus,
@@ -284,6 +285,15 @@ export default function OpdWorkspace({
   const handleStatus = (tokenId: string, status: string) => guard(async () => {
     await post(`/api/opd/tokens/${tokenId}/status`, { status });
     if (status === 'COMPLETED') setMsg('Visit completed — real wait and consult time recorded for learning.');
+  });
+
+  const handleCallAlert = (t: TokenItem) => guard(async () => {
+    const res = await post<{ delivery_mode: string; phone: string; provider_error?: string }>(`/api/opd/tokens/${t.id}/call-alert`);
+    if (res.delivery_mode === 'TWILIO_VOICE') {
+      setMsg(`Voice call placed to ${res.phone} for ${t.patient_name} (${t.token_number}) with live wait time.`);
+    } else {
+      setMsg(`Alert logged (${res.delivery_mode})${res.provider_error ? `: ${res.provider_error}` : ''}`);
+    }
   });
 
   const docName = (id: string) => doctors.find((d) => d.doctor_id === id)?.doctor_name || id;
@@ -679,6 +689,9 @@ export default function OpdWorkspace({
                             <button onClick={() => handleStatus(t.id, 'CALLED')} className="rounded bg-violet-600 px-2 py-1 text-white">
                               Call
                             </button>
+                            <button onClick={() => handleCallAlert(t)} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-white hover:bg-emerald-700" title="Trigger Twilio Voice Call with patient's live wait time">
+                              <PhoneCall className="h-3 w-3" /> Voice Call
+                            </button>
                             <button onClick={() => handleStatus(t.id, 'NO_SHOW')} className="rounded border px-2 py-1 text-zinc-600">
                               No-Show
                             </button>
@@ -688,6 +701,9 @@ export default function OpdWorkspace({
                           <>
                             <button onClick={() => handleStatus(t.id, 'IN_CONSULTATION')} className="rounded bg-sky-600 px-2 py-1 text-white">
                               Start
+                            </button>
+                            <button onClick={() => handleCallAlert(t)} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-white hover:bg-emerald-700" title="Trigger Twilio Voice Call">
+                              <PhoneCall className="h-3 w-3" /> Voice Call
                             </button>
                             <button onClick={() => handleStatus(t.id, 'NO_SHOW')} className="rounded border px-2 py-1 text-zinc-600">
                               No-Show

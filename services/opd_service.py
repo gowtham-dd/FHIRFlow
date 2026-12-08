@@ -584,6 +584,43 @@ def decide_proposal(tenant_id: str, proposal_id: str, approve: bool, actor_id: s
             "moved_tokens": [t["token_number"] for t in moved]}
 
 
+def call_patient_wait_alert(token_id: str, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Place a live Twilio Voice call announcing this specific patient's current wait-time window."""
+    import os
+    conn = get_db()
+    try:
+        row = _get_token(conn, token_id)
+        if not row:
+            raise LookupError(f"Token {token_id} not found")
+        if user:
+            assert_token_access(dict(row), user)
+        doc = conn.execute(
+            "SELECT doctor_name, delay_mins FROM doctor_opd_state WHERE doctor_id = ?",
+            (row["doctor_id"],),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    doc_name = (doc["doctor_name"] if doc and doc["doctor_name"] else row["doctor_id"])
+    delay_mins = int(doc["delay_mins"] or 0) if doc else 0
+    eta = int(row["predicted_wait_mins"] or 0)
+    wait_text = _format_wait_window(eta)
+    delay_text = f" Note that the doctor is running {delay_mins} minutes late." if delay_mins > 0 else ""
+    if row["status"] == "CALLED" or eta <= 0:
+        msg = f"Hello {row['patient_name']}. Your OPD token {row['token_number']} with {doc_name} in {row['department']} is ready now. Please proceed to the consultation room."
+    else:
+        msg = f"Hello {row['patient_name']}. Your OPD token is {row['token_number']} with {doc_name} in {row['department']}. Your estimated wait time is {wait_text}.{delay_text}"
+
+    target_phone = (os.getenv("TWILIO_DEFAULT_TO_NUMBER") or "").strip() or row["patient_phone"]
+    return send_patient_alert(
+        patient_id=row["patient_id"],
+        phone=target_phone,
+        title=f"OPD Token {row['token_number']} Update",
+        message=msg,
+        channel="VOICE",
+    )
+
+
 def set_doctor_availability(tenant_id: str, doctor_id: str, available: bool) -> Dict[str, Any]:
     conn = get_db()
     try:
