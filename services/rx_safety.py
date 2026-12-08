@@ -144,6 +144,21 @@ def check_prescription_guardrail(content: str) -> Optional[str]:
     return None
 
 
+def _extract_text_content(raw_content: Any) -> str:
+    """Normalize LangChain AIMessage.content (str or list of content blocks) to plain text."""
+    if isinstance(raw_content, str):
+        return raw_content
+    if isinstance(raw_content, list):
+        parts: List[str] = []
+        for block in raw_content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        return "\n".join(parts)
+    return str(raw_content or "")
+
+
 def parse_extraction(content: str) -> List[Dict[str, Any]]:
     """
     Validate Gemini's JSON. Every item needs a drug name; confidences are clamped to [0, 1] and any
@@ -198,9 +213,9 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
     api_key = get_api_key()
     if image_bytes and api_key:
         try:
-            from langchain_google_genai import ChatGoogleGenerativeAI
+            from google import genai
+            from google.genai import types
 
-            b64_img = base64.b64encode(image_bytes).decode("ascii")
             mime = state.get("mime_type") or "image/png"
             prompt_text = (
                 "First, verify whether this image is a genuine medical prescription (handwritten or printed). "
@@ -216,34 +231,31 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
                 "confidence (object with keys drug_name, strength, dose, route, frequency, duration as floats 0.0-1.0), "
                 "uncertain_fields (list of field names < 0.90)."
             )
-            msg = HumanMessage(
-                content=[
-                    {"type": "text", "text": prompt_text},
-                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_img}"}},
-                ]
-            )
-            candidate_models = list(dict.fromkeys([GEMINI_OCR_MODEL, "gemini-3.5-flash", "gemini-2.5-flash"]))
-            res = None
+            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
+            candidate_models = list(dict.fromkeys(["gemini-3.5-flash", GEMINI_OCR_MODEL]))
+            content = ""
             last_exc = None
             for model_name in candidate_models:
                 try:
-                    llm = ChatGoogleGenerativeAI(
+                    resp = client.models.generate_content(
                         model=model_name,
-                        api_key=api_key,
-                        max_retries=1,
-                        timeout=45,
+                        contents=[
+                            types.Part.from_bytes(data=image_bytes, mime_type=mime),
+                            prompt_text,
+                        ],
+                        config=types.GenerateContentConfig(response_mime_type="application/json"),
                     )
-                    res = llm.invoke([msg])
-                    break
+                    content = resp.text or ""
+                    if content:
+                        break
                 except Exception as model_exc:
                     last_exc = model_exc
                     err_s = str(model_exc).lower()
                     if any(k in err_s for k in ("503", "unavailable", "high demand", "504", "deadline_exceeded", "timeout", "429", "resource_exhausted", "not found", "404")):
                         continue
                     raise
-            if res is None:
+            if not content:
                 raise last_exc or RuntimeError("All vision models failed")
-            content = res.content if isinstance(res.content, str) else str(res.content)
             rejection = check_prescription_guardrail(content)
             if rejection:
                 registry.log_audit_event(
