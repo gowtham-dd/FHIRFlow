@@ -29,17 +29,17 @@ export interface ProductTourStep {
 
 export const PRODUCT_TOUR_STEPS: ProductTourStep[] = [
   {
-    route: '/opd',
-    userId: 'recep001',
-    roleLabel: '1/6 · OPD Front Desk',
+    route: '/admin?section=opd_queue',
+    userId: 'admin001',
+    roleLabel: '1/6 · Admin OPD Desk',
     selector: '[data-tour="opd-checkin"], form',
     title: 'Check-In a Walk-In or Booked Patient',
-    what: 'Register a patient on the live OPD board. The system estimates exact waiting minutes and sends an SMS/WhatsApp alert immediately.',
+    what: 'Register a patient on the live OPD board inside the Admin portal. The system estimates exact waiting minutes and sends an SMS/WhatsApp alert immediately.',
     actionHint: 'Click "Issue Token & Send WhatsApp Alert" or switch between WALK_IN / BOOKED.',
   },
   {
-    route: '/opd',
-    userId: 'recep001',
+    route: '/admin?section=opd_queue',
+    userId: 'admin001',
     roleLabel: '2/6 · OPD Rebalancing',
     selector: '[data-tour="opd-delay"]',
     title: 'Report Doctor Delay & Rebalance Queue',
@@ -47,34 +47,34 @@ export const PRODUCT_TOUR_STEPS: ProductTourStep[] = [
     actionHint: 'Click "+25m Delay" on doc001 to reduce patient wait times.',
   },
   {
-    route: '/doctor',
+    route: '/doctor?section=rx',
     userId: 'doc001',
     roleLabel: '3/6 · Doctor Workspace',
-    selector: 'main, nav, button',
-    title: 'Doctor Cockpit: Visits, Prescriptions & Readiness',
+    selector: '[data-tour="rx-tester"], main',
+    title: 'Doctor Cockpit: Write & Check Prescriptions',
     what: 'Dr. Sarah Jenkins reviews patient allergies, writes digital prescriptions with safety checks, and confirms any unclear prescription details.',
     actionHint: 'Use the left sidebar tabs or write a prescription for the current patient.',
   },
   {
-    route: '/patient',
+    route: '/patient?section=rx',
     userId: 'pat001',
     roleLabel: '4/6 · Patient Care Portal',
     selector: '[data-tour="patient-rx-upload"], main',
-    title: 'Patient View: Live Token & Upload Prescription',
-    what: 'Patients track their live OPD token wait time, upload a handwritten prescription photo for safety checking, and view verified medicines.',
-    actionHint: 'Upload a prescription photo here or check your live OPD token status.',
+    title: 'Patient View: Upload Prescription & Safety Check',
+    what: 'Patients upload a handwritten prescription photo for live scanning, view extracted medicines & food timings, and track their OPD wait time.',
+    actionHint: 'Upload a prescription photo here or switch to My OPD Wait Time in the sidebar.',
   },
   {
-    route: '/pharmacist',
-    userId: 'pharm001',
-    roleLabel: '5/6 · Pharmacist Verification',
-    selector: '[data-tour="rx-tester"], form',
-    title: 'Pharmacy Safety & Medicine Verification',
-    what: 'Pharmacists review flagged interactions, dosage limits, and new medicine submissions before any prescription is cleared for dispensing.',
-    actionHint: 'Click "Verify & Sign Off" or open "Edit Fields" on any prescription card.',
+    route: '/admin?section=medicines',
+    userId: 'admin001',
+    roleLabel: '5/6 · Admin Medicine Catalogue',
+    selector: 'main, form',
+    title: 'Admin Medicine Catalogue & Verification',
+    what: 'Hospital Admins add new medicines to the verified formulary, verify pending entries, and oversee prescription safety reviews.',
+    actionHint: 'Add a medicine or review pending prescriptions right inside the Admin sidebar.',
   },
   {
-    route: '/admin',
+    route: '/admin?section=studio',
     userId: 'admin001',
     roleLabel: '6/6 · Hospital Admin & Quick Command',
     selector: '[data-tour="code-mode-toggle"], main',
@@ -123,14 +123,19 @@ export default function GuidedTourOverlay() {
 
   const step = PRODUCT_TOUR_STEPS[stepIdx];
 
-  // Ensure we are on the step's route and locate the real DOM target ONLY after it mounts
+  // Ensure we are on the step's route (including ?section=...) and locate the real DOM target ONLY after it mounts
   useEffect(() => {
     setTargetRect(null);
     if (!active || !step) return;
-    if (pathname !== step.route) {
+    const currentFull = typeof window !== 'undefined' ? `${pathname}${window.location.search}` : pathname;
+    if (currentFull !== step.route) {
       loginDemoUser(step.userId, 'demo')
         .catch(() => undefined)
-        .finally(() => router.push(step.route));
+        .finally(() => {
+          router.push(step.route);
+          const sec = step.route.split('section=')[1];
+          if (sec) window.dispatchEvent(new CustomEvent('fhirflow-tour-section', { detail: sec }));
+        });
       return;
     }
 
@@ -215,8 +220,11 @@ export default function GuidedTourOverlay() {
       setStepIdx(clamped);
       const nextStep = PRODUCT_TOUR_STEPS[clamped];
       await loginDemoUser(nextStep.userId, 'demo').catch(() => undefined);
-      if (pathname !== nextStep.route) {
+      const currentFull = typeof window !== 'undefined' ? `${pathname}${window.location.search}` : pathname;
+      if (currentFull !== nextStep.route) {
         router.push(nextStep.route);
+        const sec = nextStep.route.split('section=')[1];
+        if (sec) window.dispatchEvent(new CustomEvent('fhirflow-tour-section', { detail: sec }));
       }
     },
     [pathname, router],

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
 import {
   Bell, CalendarDays, CheckCircle2, Clock, Globe, HeartPulse, Home, IndianRupee, Phone, PhoneIncoming,
@@ -42,6 +42,19 @@ const DEFAULT_PROFILE: PatientProfile = {
 
 export default function PatientPage() {
   const [section, setSection] = useState<Section>('today');
+
+  useEffect(() => {
+    const syncSection = (explicit?: string | null) => {
+      const s = explicit || new URLSearchParams(window.location.search).get('section');
+      if (s && ['today', 'opd_queue', 'rx', 'studio', 'home', 'visits', 'coverage'].includes(s)) {
+        setSection(s as Section);
+      }
+    };
+    syncSection();
+    const onTourSection = (e: Event) => syncSection((e as CustomEvent<string>).detail);
+    window.addEventListener('fhirflow-tour-section', onTourSection);
+    return () => window.removeEventListener('fhirflow-tour-section', onTourSection);
+  }, []);
   const [PATIENT_ID] = useState(() => getStoredUser()?.user_id || DEFAULT_PATIENT_ID);
   const [lang, setLang] = useState<PatientLang>('en');
   const [profile, setProfile] = useState<PatientProfile>(DEFAULT_PROFILE);

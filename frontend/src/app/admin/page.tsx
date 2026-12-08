@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
 import { Activity, BarChart2, Bed, Bell, Bot, CalendarClock, Clock, FileText, LayoutDashboard, Pill, Sparkles, Users, Workflow } from 'lucide-react';
 import AppShell, { NavItem } from '@/components/AppShell';
@@ -23,6 +23,19 @@ type Section = 'studio' | 'opd_queue' | 'medicines' | 'overview' | 'patients' | 
 
 export default function AdminPage() {
   const [section, setSection] = useState<Section>('studio');
+
+  useEffect(() => {
+    const syncSection = (explicit?: string | null) => {
+      const s = explicit || new URLSearchParams(window.location.search).get('section');
+      if (s && ['studio', 'opd_queue', 'medicines', 'overview', 'patients', 'claims', 'agents', 'activity'].includes(s)) {
+        setSection(s as Section);
+      }
+    };
+    syncSection();
+    const onTourSection = (e: Event) => syncSection((e as CustomEvent<string>).detail);
+    window.addEventListener('fhirflow-tour-section', onTourSection);
+    return () => window.removeEventListener('fhirflow-tour-section', onTourSection);
+  }, []);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [policies, setPolicies] = useState<PolicyUpdate[]>([]);

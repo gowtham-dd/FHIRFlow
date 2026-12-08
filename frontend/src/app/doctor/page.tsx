@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { usePolling } from '@/lib/usePolling';
 import {
   Activity, Bell, CalendarDays, CalendarPlus, CheckCircle2, CircleAlert, ClipboardCheck, Clock, FlaskConical,
@@ -38,6 +38,19 @@ interface Readiness {
 
 export default function DoctorPage() {
   const [section, setSection] = useState<Section>('opd');
+
+  useEffect(() => {
+    const syncSection = (explicit?: string | null) => {
+      const s = explicit || new URLSearchParams(window.location.search).get('section');
+      if (s && ['opd', 'opd_queue', 'rx', 'studio', 'today', 'schedule', 'patient'].includes(s)) {
+        setSection(s as Section);
+      }
+    };
+    syncSection();
+    const onTourSection = (e: Event) => syncSection((e as CustomEvent<string>).detail);
+    window.addEventListener('fhirflow-tour-section', onTourSection);
+    return () => window.removeEventListener('fhirflow-tour-section', onTourSection);
+  }, []);
   const [claimId, setClaimId] = useState('CLM001');
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [surgeries, setSurgeries] = useState<Surgery[]>([]);
