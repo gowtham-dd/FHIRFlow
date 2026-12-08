@@ -32,7 +32,7 @@ JWT_EXPIRY_MINUTES = int(os.getenv("FHIRFLOW_JWT_EXPIRY_MINUTES", "480"))
 # Browser origins allowed to call the API (comma-separated).
 CORS_ORIGINS = [
     o.strip()
-    for o in os.getenv("FHIRFLOW_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+    for o in os.getenv("FHIRFLOW_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001").split(",")
     if o.strip()
 ]
 
