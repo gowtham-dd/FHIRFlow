@@ -178,6 +178,28 @@ export default function OpdWorkspace({
     init().catch((e) => setMsg(String(e)));
   }, [forcedRole]);
 
+  const waitMargin = useMemo(() => {
+    const err = modelCard?.mae_min || modelInfo?.val_rmse_mins || 4;
+    return Math.max(2, Math.round(err));
+  }, [modelCard, modelInfo]);
+
+  const formatWaitWindow = (t: TokenItem) => {
+    const eta = Math.max(0, Math.round(t.predicted_wait_mins || 0));
+    const doc = doctors.find((d) => d.doctor_id === t.doctor_id);
+    const docWaiting = tokens.filter((x) => x.doctor_id === t.doctor_id && x.status === 'WAITING');
+    const idx = docWaiting.findIndex((x) => x.id === t.id);
+    const ahead = idx >= 0 ? idx : 0;
+    const parts: string[] = [];
+    if (ahead > 0) parts.push(`${ahead} ahead`);
+    if (doc?.avg_consult_mins) parts.push(`avg ${Math.round(doc.avg_consult_mins)}m/visit`);
+    if (doc && doc.delay_mins > 0) parts.push(`+${doc.delay_mins}m delay`);
+    const reason = parts.join(' · ') || 'Next in queue';
+    if (eta <= 0) return { label: '0 min (Next)', reason };
+    const low = Math.max(1, eta - waitMargin);
+    const high = eta + waitMargin;
+    return { label: `${low}–${high} min`, reason };
+  };
+
   const visibleDoctors = useMemo(() => {
     if (user?.role === 'DOCTOR') return doctors.filter((d) => d.doctor_id === user.user_id);
     return doctors;
@@ -349,18 +371,24 @@ export default function OpdWorkspace({
                 <p className="text-sm text-zinc-500">You do not have an active OPD token right now.</p>
               ) : (
                 <div className="space-y-3">
-                  {visibleTokens.map((t) => (
-                    <div key={t.id} className="rounded-xl border border-violet-200 bg-violet-50/70 p-4 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-lg font-bold text-violet-900">{t.token_number}</span>
-                        <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-violet-800">{t.status}</span>
+                  {visibleTokens.map((t) => {
+                    const win = formatWaitWindow(t);
+                    return (
+                      <div key={t.id} className="rounded-xl border border-violet-200 bg-violet-50/70 p-4 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-lg font-bold text-violet-900">{t.token_number}</span>
+                          <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-violet-800">{t.status}</span>
+                        </div>
+                        <div className="text-sm text-zinc-800">{t.department} · {t.visit_type}</div>
+                        <div className="text-sm font-semibold text-violet-700">
+                          {t.status === 'WAITING' ? `Estimated wait: ${win.label}` : `Status: ${t.status}`}
+                        </div>
+                        {t.status === 'WAITING' && (
+                          <div className="text-xs text-zinc-600">{win.reason}</div>
+                        )}
                       </div>
-                      <div className="text-sm text-zinc-800">{t.department} · {t.visit_type}</div>
-                      <div className="text-sm font-semibold text-violet-700">
-                        {t.status === 'WAITING' ? `Estimated wait: ~${t.predicted_wait_mins} mins` : `Status: ${t.status}`}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -392,7 +420,9 @@ export default function OpdWorkspace({
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
             <div className="flex items-center gap-2 text-xs text-zinc-500"><Clock className="h-3.5 w-3.5 text-violet-600" /> Avg Predicted Wait</div>
-            <div className="mt-1 text-2xl font-semibold text-violet-700">{avgPredictedWait} mins</div>
+            <div className="mt-1 text-2xl font-semibold text-violet-700">
+              {avgPredictedWait > 0 ? `${Math.max(1, avgPredictedWait - waitMargin)}–${avgPredictedWait + waitMargin} min` : '0 min'}
+            </div>
           </div>
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
             <div className="flex items-center gap-2 text-xs text-zinc-500"><Activity className="h-3.5 w-3.5 text-emerald-600" /> Visits Completed</div>
@@ -567,8 +597,16 @@ export default function OpdWorkspace({
                           </span>
                         )}
                       </td>
-                      <td className="py-2 font-semibold text-violet-700">
-                        {t.status === 'WAITING' ? `${t.predicted_wait_mins}m` : '—'}
+                      <td className="py-2">
+                        {t.status === 'WAITING' ? (() => {
+                          const win = formatWaitWindow(t);
+                          return (
+                            <div>
+                              <div className="font-semibold text-violet-700">{win.label}</div>
+                              <div className="text-[10px] text-zinc-500">{win.reason}</div>
+                            </div>
+                          );
+                        })() : <span className="text-zinc-400">—</span>}
                       </td>
                       <td className="py-2 font-medium">{t.status}</td>
                       <td className="py-2 space-x-1 whitespace-nowrap">
