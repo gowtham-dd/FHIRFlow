@@ -771,6 +771,7 @@ def _today_tokens(conn, tenant_id: str, department: Optional[str] = None, doctor
 
 def get_live_queue(tenant_id: str, department: Optional[str] = None) -> Dict[str, Any]:
     ensure_opd_doctors_seeded()
+    seed_today_demo_queue(tenant_id)
     conn = get_db()
     try:
         doctors = conn.execute(
@@ -848,6 +849,8 @@ def get_doctor_queue(tenant_id: str, doctor_id: str) -> Dict[str, Any]:
 
 def get_patient_tokens(patient_id: str) -> List[Dict[str, Any]]:
     """Patient view: today's tokens with position, people ahead and live wait (no other patients' data)."""
+    if patient_id == "pat001":
+        seed_today_demo_queue("hosp_a")
     conn = get_db()
     try:
         mine = conn.execute(
