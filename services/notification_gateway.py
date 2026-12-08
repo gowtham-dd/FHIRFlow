@@ -91,7 +91,7 @@ def send_patient_alert(
                     logger.warning(provider_error)
             else:
                 resp = httpx.post(
-                    "https://api.brevo.com/v3/transactionalSMS/sms",
+                    "https://api.brevo.com/v3/transactionalSMS/send",
                     headers=headers,
                     json={
                         "sender": brevo_sender,
