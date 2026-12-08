@@ -53,6 +53,8 @@ interface RxQueueItem {
   status: string;
   verified_by?: string;
   verified_role?: string;
+  pharmacist_notes?: string | null;
+  override_notes?: string | null;
   fhir_bundle?: Record<string, unknown>;
   items: RxLineItem[];
   safety_flags: Array<{
@@ -352,9 +354,9 @@ export default function SafeRxWorkspace({
   const handleReviewRx = async (rx: RxQueueItem, decision: string) => {
     let notes = '';
     const serious = rx.safety_flags.filter((f) => ['HIGH', 'CRITICAL'].includes(f.severity));
-    if (decision === 'VERIFIED' && serious.length) {
-      notes = window.prompt(`${serious.length} HIGH/CRITICAL flag(s). Write your override justification (or cancel and reject):`) || '';
-      if (!notes) return;
+    if ((decision === 'VERIFIED' || decision === 'CONFIRMED') && serious.length) {
+      notes = window.prompt(`${serious.length} HIGH/CRITICAL flag(s). Write your clinical reason / justification (10+ chars, shown to patient) or cancel:`) || '';
+      if (!notes.trim()) return;
     }
     if (decision === 'REJECTED') {
       notes = window.prompt('Reason for rejecting?') || '';
@@ -898,6 +900,13 @@ export default function SafeRxWorkspace({
                           <span><strong>[{f.severity}] {f.type} ({f.drug}):</strong> {f.detail}</span>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Clinical Reason / Justification (visible to Patient, Doctor & Pharmacist) */}
+                  {(rx.override_notes || rx.pharmacist_notes) && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                      <strong>Clinical Note / Reason:</strong> {rx.override_notes || rx.pharmacist_notes}
                     </div>
                   )}
 

@@ -966,7 +966,9 @@ def review_prescription(rx_id: str, user: Dict[str, Any], decision: str, notes: 
             flags = state["safety_flags"]
             nxt = "NEEDS_PHARMACIST_REVIEW" if flags else "REVIEW_READY"
             _save(conn, rx_id, status=nxt, safety_flags_json=json.dumps(flags), resolved_items_json=json.dumps(state["resolved_items"]),
-                  interaction_status=state["interaction_status"], min_confidence=1.0)
+                  interaction_status=state["interaction_status"], min_confidence=1.0,
+                  pharmacist_notes=notes.strip() or row["pharmacist_notes"],
+                  override_notes=notes.strip() or row["override_notes"])
         elif dec == "VERIFIED":
             if cur not in {"NEEDS_PHARMACIST_REVIEW", "REVIEW_READY"}:
                 raise ValueError(f"Cannot verify a prescription in status {cur}")
