@@ -27,6 +27,12 @@ interface DoctorState {
   available: number;
 }
 
+interface WaitFactor {
+  key: string;
+  factor: string;
+  impact_mins: number;
+}
+
 interface TokenItem {
   id: string;
   token_number: string;
@@ -37,6 +43,9 @@ interface TokenItem {
   visit_type: string;
   status: string;
   predicted_wait_mins: number;
+  people_ahead?: number;
+  doctor_delay_mins?: number;
+  wait_factors?: WaitFactor[];
   reassigned_from_doctor_id?: string;
 }
 
@@ -384,7 +393,29 @@ export default function OpdWorkspace({
                           {t.status === 'WAITING' ? `Estimated wait: ${win.label}` : `Status: ${t.status}`}
                         </div>
                         {t.status === 'WAITING' && (
-                          <div className="text-xs text-zinc-600">{win.reason}</div>
+                          <div className="space-y-1 pt-1">
+                            <div className="text-xs text-zinc-600">{win.reason}</div>
+                            {t.wait_factors && t.wait_factors.length > 0 && (
+                              <div className="rounded-lg border border-violet-200/80 bg-white/80 px-2.5 py-1.5 text-[11px] text-zinc-700">
+                                <span className="font-semibold text-violet-900">Why this wait: </span>
+                                {t.wait_factors
+                                  .filter((f) => f.impact_mins > 0)
+                                  .slice(0, 3)
+                                  .map((f) =>
+                                    f.key === 'doctor_delay'
+                                      ? `Doctor is running ${Math.round(f.impact_mins)} min late`
+                                      : f.key === 'queue_load'
+                                      ? `${t.people_ahead ?? 1} patient(s) ahead (+${Math.round(f.impact_mins)}m)`
+                                      : f.key === 'doctor_busy'
+                                      ? `Doctor currently in consultation (+${Math.round(f.impact_mins)}m)`
+                                      : f.key === 'avg_consult'
+                                      ? `Longer consultations today (+${Math.round(f.impact_mins)}m)`
+                                      : `Busy clinic hour (+${Math.round(f.impact_mins)}m)`
+                                  )
+                                  .join(' · ') || 'Normal consultation flow'}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     );
@@ -516,8 +547,23 @@ export default function OpdWorkspace({
           {/* Doctor Delay & Auto-Rebalance */}
           <div data-tour="opd-delay" className={`${user?.role === 'DOCTOR' ? 'lg:col-span-3' : 'lg:col-span-2'} rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm`}>
             <div className="mb-3 flex items-center gap-2 font-semibold text-zinc-900">
-              <Clock className="h-4 w-4 text-violet-600" /> {user?.role === 'DOCTOR' ? 'My OPD Schedule & Delay Status' : 'Doctor Workload & Late-Doctor Rebalancing (staff-approved)'}
+              <Clock className="h-4 w-4 text-violet-600" /> {user?.role === 'DOCTOR' ? 'My OPD Pace & Delay Status' : 'Doctor Workload & Late-Doctor Rebalancing (staff-approved)'}
             </div>
+            {user?.role === 'DOCTOR' && visibleDoctors[0] && (
+              <div className={`mb-3 rounded-xl border p-3 text-xs ${visibleDoctors[0].delay_mins > 0 ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+                {visibleDoctors[0].delay_mins > 0 ? (
+                  <span>
+                    <strong>Delay Alert:</strong> You are currently running <strong>+{visibleDoctors[0].delay_mins} min</strong> late, affecting{' '}
+                    <strong>{waitingTokens.length}</strong> waiting patient(s) (avg consult pace: <strong>{visibleDoctors[0].avg_consult_mins} min</strong>).
+                  </span>
+                ) : (
+                  <span>
+                    <strong>On Schedule:</strong> Your average consultation pace is <strong>{visibleDoctors[0].avg_consult_mins} min/visit</strong> across{' '}
+                    <strong>{waitingTokens.length}</strong> waiting patient(s).
+                  </span>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {visibleDoctors.map((d) => {
                 const qLen = tokens.filter((t) => t.doctor_id === d.doctor_id && t.status === 'WAITING').length;
@@ -601,9 +647,27 @@ export default function OpdWorkspace({
                         {t.status === 'WAITING' ? (() => {
                           const win = formatWaitWindow(t);
                           return (
-                            <div>
+                            <div className="space-y-1">
                               <div className="font-semibold text-violet-700">{win.label}</div>
                               <div className="text-[10px] text-zinc-500">{win.reason}</div>
+                              {t.wait_factors && t.wait_factors.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {t.wait_factors.slice(0, 3).map((f, idx) => (
+                                    <span
+                                      key={idx}
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                        f.key === 'doctor_delay'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : f.impact_mins > 0
+                                          ? 'bg-violet-100 text-violet-800'
+                                          : 'bg-emerald-100 text-emerald-800'
+                                      }`}
+                                    >
+                                      {f.factor}: {f.impact_mins > 0 ? `+${f.impact_mins}m` : `${f.impact_mins}m`}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           );
                         })() : <span className="text-zinc-400">—</span>}

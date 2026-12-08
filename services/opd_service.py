@@ -723,6 +723,27 @@ def get_live_queue(tenant_id: str, department: Optional[str] = None) -> Dict[str
             (tenant_id,),
         ).fetchall()
         tokens = _today_tokens(conn, tenant_id, department)
+        doc_map = {d["doctor_id"]: dict(d) for d in doctors}
+        in_consult = {t["doctor_id"] for t in tokens if t["status"] == "IN_CONSULTATION"}
+        ahead_counter: Dict[str, int] = {}
+        for t in tokens:
+            if t["status"] == "WAITING":
+                did = t["doctor_id"]
+                ahead = ahead_counter.get(did, 0)
+                ahead_counter[did] = ahead + 1
+                doc = doc_map.get(did, {})
+                t["people_ahead"] = ahead
+                t["doctor_delay_mins"] = int(doc.get("delay_mins") or 0)
+                t["wait_factors"] = wait_model.explain(
+                    people_ahead=ahead,
+                    avg_consult_mins=float(doc.get("avg_consult_mins") or 10.0),
+                    doctor_busy=(did in in_consult),
+                    delay_mins=float(doc.get("delay_mins") or 0.0),
+                )
+            else:
+                t["people_ahead"] = 0
+                t["doctor_delay_mins"] = 0
+                t["wait_factors"] = []
         etl_stats_row = conn.execute(
             """
             SELECT COUNT(*) AS total_visits, ROUND(AVG(actual_wait_mins), 1) AS avg_actual_wait,
@@ -786,14 +807,32 @@ def get_patient_tokens(patient_id: str) -> List[Dict[str, Any]]:
             ).fetchall()
             ordered = [r for r in same if r["status"] == "CALLED"] + sorted((r for r in same if r["status"] == "WAITING"), key=_queue_key)
             ahead = next((i for i, r in enumerate(ordered) if r["id"] == t["id"]), None)
-            doc = conn.execute("SELECT doctor_name, delay_mins FROM doctor_opd_state WHERE doctor_id = ?", (t["doctor_id"],)).fetchone()
+            doc = conn.execute("SELECT doctor_name, delay_mins, avg_consult_mins FROM doctor_opd_state WHERE doctor_id = ?", (t["doctor_id"],)).fetchone()
+            busy = conn.execute(
+                "SELECT 1 FROM opd_tokens WHERE doctor_id = ? AND queue_date = ? AND status = 'IN_CONSULTATION' LIMIT 1",
+                (t["doctor_id"], t["queue_date"]),
+            ).fetchone() is not None
+            people_ahead = ahead if t["status"] == "WAITING" else 0
+            doc_delay = doc["delay_mins"] if doc else 0
+            doc_avg = float(doc["avg_consult_mins"]) if doc and doc["avg_consult_mins"] else 10.0
+            factors = (
+                wait_model.explain(
+                    people_ahead=people_ahead,
+                    avg_consult_mins=doc_avg,
+                    doctor_busy=busy,
+                    delay_mins=float(doc_delay or 0.0),
+                )
+                if t["status"] == "WAITING"
+                else []
+            )
             out.append({
                 "id": t["id"], "token_number": t["token_number"], "status": t["status"],
                 "doctor_id": t["doctor_id"], "doctor_name": doc["doctor_name"] if doc else t["doctor_id"],
-                "doctor_delay_mins": doc["delay_mins"] if doc else 0, "department": t["department"],
+                "doctor_delay_mins": doc_delay, "department": t["department"],
                 "visit_type": t["visit_type"], "scheduled_time": t["scheduled_time"],
-                "people_ahead": ahead if t["status"] == "WAITING" else 0,
+                "people_ahead": people_ahead,
                 "predicted_wait_mins": t["predicted_wait_mins"] if t["status"] == "WAITING" else 0,
+                "wait_factors": factors,
                 "reassigned_from_doctor_id": t["reassigned_from_doctor_id"], "encounter_id": t["encounter_id"],
                 "check_in_time": t["check_in_time"],
             })
