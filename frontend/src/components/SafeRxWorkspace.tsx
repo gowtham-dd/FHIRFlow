@@ -481,6 +481,16 @@ export default function SafeRxWorkspace({
     }
   };
 
+  const visibleQueue = React.useMemo(() => {
+    const seen = new Set<string>();
+    return queue.filter((rx) => {
+      const sig = `${rx.patient_id}::${rx.items.map((it) => `${it.drug_name.trim().toLowerCase()}|${(it.strength || '').trim().toLowerCase()}`).join(';')}`;
+      if (seen.has(sig)) return false;
+      seen.add(sig);
+      return true;
+    });
+  }, [queue]);
+
   const dashboardHref =
     fromPortal === 'patient' ? '/patient'
     : fromPortal === 'doctor' ? '/doctor'
@@ -546,7 +556,7 @@ export default function SafeRxWorkspace({
         {/* Clean Tabs (Patients do not see full Medicine Catalogue or technical provenance) */}
         <div className="flex gap-2 border-b border-zinc-200 pb-2 text-sm">
           <button onClick={() => setTab('queue')} className={`rounded-lg px-3 py-1.5 font-medium ${tab === 'queue' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-white'}`}>
-            {user?.role === 'PATIENT' ? `My Prescriptions (${queue.length})` : `Prescriptions & Review (${queue.length})`}
+            {user?.role === 'PATIENT' ? `My Prescriptions (${visibleQueue.length})` : `Prescriptions & Review (${visibleQueue.length})`}
           </button>
           {user?.role !== 'PATIENT' && (
             <>
@@ -819,7 +829,7 @@ export default function SafeRxWorkspace({
 
             {/* Queue Cards */}
             <div className="space-y-4">
-              {queue.map((rx) => (
+              {visibleQueue.map((rx) => (
                 <div key={rx.id} className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
