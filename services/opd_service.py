@@ -58,6 +58,22 @@ def predict_wait_minutes(
                                  int(round(doctor_delay_mins + current_remaining_mins)), hour_of_day)
 
 
+def _format_wait_window(eta_mins: int) -> str:
+    eta = max(0, int(round(eta_mins or 0)))
+    if eta <= 0:
+        return "0 min (Next up — please stay near the consultation room)"
+    c = wait_model.card()
+    margin = 4
+    if c:
+        m_name = c.get("model", "")
+        mae = c.get("test_metrics", {}).get(m_name, {}).get("mae_min")
+        if mae:
+            margin = max(2, int(round(float(mae))))
+    low = max(1, eta - margin)
+    high = eta + margin
+    return f"{low}–{high} min"
+
+
 def wait_model_source() -> str:
     c = wait_model.card()
     return c["version"] if c else "baseline_formula"
@@ -287,12 +303,14 @@ def issue_token(
         {"token_id": token_id, "token_number": token_number, "doctor_id": doctor_id, "predicted_wait_mins": row["predicted_wait_mins"]},
         source_agent="OPDQueueManager",
     )
+    wait_text = _format_wait_window(row["predicted_wait_mins"])
+    delay_note = f" (includes +{int(doc['delay_mins'])}m doctor delay)" if (doc["delay_mins"] or 0) > 0 else ""
     send_patient_alert(
         patient_id=patient_id,
         phone=patient["phone"],
         title=f"OPD Token {token_number} Issued",
-        message=f"You are in queue for {doc['doctor_name'] or doctor_id} ({department}). Estimated wait: ~{row['predicted_wait_mins']} mins.",
-        action_required="Track your live position in FHIRFlow.",
+        message=f"You are in queue for {doc['doctor_name'] or doctor_id} ({department}). Estimated wait: {wait_text}{delay_note}.",
+        action_required="We will alert you before your turn.",
     )
     registry.log_audit_event(
         agent_id=issued_by or patient_id, role="RECEPTIONIST" if issued_by and issued_by != patient_id else "PATIENT",
@@ -555,7 +573,7 @@ def decide_proposal(tenant_id: str, proposal_id: str, approve: bool, actor_id: s
             patient_id=tok["patient_id"],
             phone=tok["patient_phone"],
             title=f"Token {tok['token_number']} moved to a free doctor",
-            message=f"Your doctor is running {prop['delay_mins']} min late. You now see {to_name}; new wait ~{new['predicted_wait_mins']} min.",
+            message=f"Your doctor is running {prop['delay_mins']} min late. You now see {to_name}; new wait: {_format_wait_window(new['predicted_wait_mins'])}.",
         )
     registry.log_audit_event(
         agent_id=actor_id, role="STAFF", action="OPD_REBALANCE_APPROVED" if approve else "OPD_REBALANCE_REJECTED",

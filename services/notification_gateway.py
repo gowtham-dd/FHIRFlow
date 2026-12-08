@@ -56,19 +56,65 @@ def send_patient_alert(
         conn.close()
 
     delivery_mode = "DEMO_LOG"
-    twilio_sid: Optional[str] = None
-    twilio_error: Optional[str] = None
+    provider_ref: Optional[str] = None
+    provider_error: Optional[str] = None
+
+    brevo_key = (os.getenv("BREVO_API_KEY") or "").strip()
+    brevo_sender = (os.getenv("BREVO_SMS_SENDER") or "FHIRFlow").strip()[:11]
+    brevo_wp_sender = (os.getenv("BREVO_WHATSAPP_SENDER") or "").strip()
 
     tw_sid = (os.getenv("TWILIO_ACCOUNT_SID") or "").strip()
     tw_tok = (os.getenv("TWILIO_AUTH_TOKEN") or "").strip()
     tw_from = (os.getenv("TWILIO_FROM_NUMBER") or os.getenv("TWILIO_PHONE_NUMBER") or "").strip()
-    target_phone = _normalize_phone(phone or os.getenv("TWILIO_DEFAULT_TO_NUMBER", ""))
+    target_phone = _normalize_phone(phone or os.getenv("BREVO_DEFAULT_TO_NUMBER") or os.getenv("TWILIO_DEFAULT_TO_NUMBER", ""))
+    sms_body = f"{title}\n{message}" + (f"\nNote: {action_required}" if action_required else "")
 
-    if tw_sid and tw_tok and tw_from and target_phone:
+    if brevo_key and target_phone:
+        try:
+            headers = {"api-key": brevo_key, "Content-Type": "application/json", "Accept": "application/json"}
+            if channel.upper() == "WHATSAPP" and brevo_wp_sender:
+                resp = httpx.post(
+                    "https://api.brevo.com/v3/whatsapp/sendMessage",
+                    headers=headers,
+                    json={
+                        "senderNumber": brevo_wp_sender,
+                        "contactNumbers": [target_phone.lstrip("+")],
+                        "text": sms_body,
+                    },
+                    timeout=8.0,
+                )
+                if resp.status_code in (200, 201, 202):
+                    delivery_mode = "BREVO_WHATSAPP"
+                    provider_ref = str(resp.json().get("messageId") or resp.json().get("reference") or "")
+                else:
+                    provider_error = f"Brevo WhatsApp HTTP {resp.status_code}: {resp.text[:200]}"
+                    logger.warning(provider_error)
+            else:
+                resp = httpx.post(
+                    "https://api.brevo.com/v3/transactionalSMS/sms",
+                    headers=headers,
+                    json={
+                        "sender": brevo_sender,
+                        "recipient": target_phone,
+                        "content": sms_body[:320],
+                        "type": "transactional",
+                    },
+                    timeout=8.0,
+                )
+                if resp.status_code in (200, 201, 202):
+                    delivery_mode = "BREVO_SMS"
+                    provider_ref = str(resp.json().get("messageId") or resp.json().get("reference") or "")
+                else:
+                    provider_error = f"Brevo SMS HTTP {resp.status_code}: {resp.text[:200]}"
+                    logger.warning(provider_error)
+        except Exception as exc:
+            provider_error = str(exc)
+            logger.warning(f"Brevo dispatch fell back: {exc}")
+
+    if delivery_mode == "DEMO_LOG" and tw_sid and tw_tok and tw_from and target_phone:
         try:
             to_addr = f"whatsapp:{target_phone}" if channel.upper() == "WHATSAPP" and not target_phone.startswith("whatsapp:") else target_phone
             from_addr = f"whatsapp:{tw_from}" if channel.upper() == "WHATSAPP" and not tw_from.startswith("whatsapp:") else tw_from
-            sms_body = f"{title}\n{message}" + (f"\nNote: {action_required}" if action_required else "")
             resp = httpx.post(
                 f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Messages.json",
                 data={"From": from_addr, "To": to_addr, "Body": sms_body},
@@ -77,12 +123,12 @@ def send_patient_alert(
             )
             if resp.status_code in (200, 201):
                 delivery_mode = f"TWILIO_{channel.upper()}"
-                twilio_sid = resp.json().get("sid")
+                provider_ref = resp.json().get("sid")
             else:
-                twilio_error = f"Twilio HTTP {resp.status_code}: {resp.text[:200]}"
-                logger.warning(twilio_error)
+                provider_error = f"Twilio HTTP {resp.status_code}: {resp.text[:200]}"
+                logger.warning(provider_error)
         except Exception as exc:
-            twilio_error = str(exc)
+            provider_error = str(exc)
             logger.warning(f"Twilio dispatch fell back to local log: {exc}")
 
     logger.info(f"📲 [{delivery_mode}] To {patient_id} ({target_phone or 'no-phone'}): {title} — {message}")
@@ -92,8 +138,10 @@ def send_patient_alert(
         "phone": target_phone,
         "channel": channel.upper(),
         "delivery_mode": delivery_mode,
-        "twilio_sid": twilio_sid,
-        "twilio_error": twilio_error,
+        "provider_ref": provider_ref,
+        "twilio_sid": provider_ref,
+        "provider_error": provider_error,
+        "twilio_error": provider_error,
         "title": title,
         "message": message,
     }
