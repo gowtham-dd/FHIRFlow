@@ -5,10 +5,12 @@ and TWILIO_FROM_NUMBER (or TWILIO_PHONE_NUMBER) are set in .env; otherwise logs
 to `patient_notifications` so demos remain reliable offline.
 """
 
+import html
 import logging
 import os
 import uuid
 from typing import Any, Dict, Optional
+from urllib.parse import quote_plus
 
 import httpx
 
@@ -112,21 +114,52 @@ def send_patient_alert(
             logger.warning(f"Brevo dispatch fell back: {exc}")
 
     if delivery_mode == "DEMO_LOG" and tw_sid and tw_tok and tw_from and target_phone:
+        voice_fallback = (os.getenv("TWILIO_VOICE_FALLBACK", "1").strip() == "1")
         try:
-            to_addr = f"whatsapp:{target_phone}" if channel.upper() == "WHATSAPP" and not target_phone.startswith("whatsapp:") else target_phone
-            from_addr = f"whatsapp:{tw_from}" if channel.upper() == "WHATSAPP" and not tw_from.startswith("whatsapp:") else tw_from
-            resp = httpx.post(
-                f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Messages.json",
-                data={"From": from_addr, "To": to_addr, "Body": sms_body},
-                auth=(tw_sid, tw_tok),
-                timeout=8.0,
-            )
-            if resp.status_code in (200, 201):
-                delivery_mode = f"TWILIO_{channel.upper()}"
-                provider_ref = resp.json().get("sid")
-            else:
-                provider_error = f"Twilio HTTP {resp.status_code}: {resp.text[:200]}"
-                logger.warning(provider_error)
+            if channel.upper() != "VOICE":
+                to_addr = f"whatsapp:{target_phone}" if channel.upper() == "WHATSAPP" and not target_phone.startswith("whatsapp:") else target_phone
+                from_addr = f"whatsapp:{tw_from}" if channel.upper() == "WHATSAPP" and not tw_from.startswith("whatsapp:") else tw_from
+                resp = httpx.post(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Messages.json",
+                    data={"From": from_addr, "To": to_addr, "Body": sms_body},
+                    auth=(tw_sid, tw_tok),
+                    timeout=8.0,
+                )
+                if resp.status_code in (200, 201):
+                    delivery_mode = f"TWILIO_{channel.upper()}"
+                    provider_ref = resp.json().get("sid")
+                else:
+                    provider_error = f"Twilio HTTP {resp.status_code}: {resp.text[:200]}"
+                    logger.warning(provider_error)
+
+            if delivery_mode == "DEMO_LOG" and (channel.upper() == "VOICE" or (voice_fallback and ("572006" in (provider_error or "") or channel.upper() == "SMS"))):
+                plain_text = f"{title}. {message}"
+                spoken = html.escape(plain_text)
+                voice_base = (os.getenv("TWILIO_VOICE_BASE_URL") or "").strip().rstrip("/")
+                if voice_base:
+                    call_payload = {"From": tw_from, "To": target_phone, "Url": f"{voice_base}/api/opd/twiml?text={quote_plus(plain_text)}"}
+                else:
+                    call_payload = {"From": tw_from, "To": target_phone, "Twiml": f"<Response><Say voice=\"alice\">{spoken}</Say></Response>"}
+                call_resp = httpx.post(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Calls.json",
+                    data=call_payload,
+                    auth=(tw_sid, tw_tok),
+                    timeout=8.0,
+                )
+                if call_resp.status_code == 400 and "Twiml" in call_payload:
+                    call_resp = httpx.post(
+                        f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Calls.json",
+                        data={"From": tw_from, "To": target_phone, "Url": f"https://twimlets.com/message?Message%5B0%5D={quote_plus(plain_text)}"},
+                        auth=(tw_sid, tw_tok),
+                        timeout=8.0,
+                    )
+                if call_resp.status_code in (200, 201):
+                    delivery_mode = "TWILIO_VOICE"
+                    provider_ref = call_resp.json().get("sid")
+                    provider_error = None
+                else:
+                    provider_error = f"Twilio Voice HTTP {call_resp.status_code}: {call_resp.text[:200]}"
+                    logger.warning(provider_error)
         except Exception as exc:
             provider_error = str(exc)
             logger.warning(f"Twilio dispatch fell back to local log: {exc}")
