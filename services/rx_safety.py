@@ -200,12 +200,6 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI
 
-            llm = ChatGoogleGenerativeAI(
-                model=GEMINI_OCR_MODEL,
-                api_key=api_key,
-                max_retries=2,
-                timeout=60,
-            )
             b64_img = base64.b64encode(image_bytes).decode("ascii")
             mime = state.get("mime_type") or "image/png"
             prompt_text = (
@@ -228,7 +222,27 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
                     {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_img}"}},
                 ]
             )
-            res = llm.invoke([msg])
+            candidate_models = list(dict.fromkeys([GEMINI_OCR_MODEL, "gemini-3.5-flash", "gemini-2.5-flash"]))
+            res = None
+            last_exc = None
+            for model_name in candidate_models:
+                try:
+                    llm = ChatGoogleGenerativeAI(
+                        model=model_name,
+                        api_key=api_key,
+                        max_retries=1,
+                        timeout=45,
+                    )
+                    res = llm.invoke([msg])
+                    break
+                except Exception as model_exc:
+                    last_exc = model_exc
+                    err_s = str(model_exc).lower()
+                    if any(k in err_s for k in ("503", "unavailable", "high demand", "504", "deadline_exceeded", "timeout", "429", "resource_exhausted", "not found", "404")):
+                        continue
+                    raise
+            if res is None:
+                raise last_exc or RuntimeError("All vision models failed")
             content = res.content if isinstance(res.content, str) else str(res.content)
             rejection = check_prescription_guardrail(content)
             if rejection:
@@ -251,8 +265,8 @@ def _extract_node(state: SafeRxState) -> SafeRxState:
             err_lower = str(exc).lower()
             if "deadline_exceeded" in err_lower or "504" in err_lower or "timeout" in err_lower or "timed out" in err_lower:
                 raise ScannerUnavailable("The prescription scan took too long to complete. Please try again with a clearer or smaller photo.") from exc
-            if "429" in err_lower or "quota" in err_lower or "resource_exhausted" in err_lower:
-                raise ScannerUnavailable("The prescription scanner is temporarily busy. Please wait a moment and try again.") from exc
+            if "503" in err_lower or "unavailable" in err_lower or "high demand" in err_lower or "429" in err_lower or "quota" in err_lower or "resource_exhausted" in err_lower:
+                raise ScannerUnavailable("The prescription scanner is temporarily busy due to high demand. Please wait a few seconds and try again.") from exc
             raise ScannerUnavailable("We could not read this prescription photo right now. Please try a clearer, well-lit image.") from exc
     if image_bytes and not api_key:
         raise ScannerUnavailable("Prescription scanner is not configured (GEMINI_API_KEY missing). Enter the items manually.")
