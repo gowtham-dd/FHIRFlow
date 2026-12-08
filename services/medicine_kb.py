@@ -40,6 +40,10 @@ _SEED_BRANDS = [
     ("MED-VOVERANSR", "Voveran SR", "Diclofenac", "100 mg", 100.0, "Tablet", "oral", "Novartis"),
     # Antibiotics
     ("MED-AUG625", "Augmentin 625 Duo", "Amoxicillin + Clavulanic Acid", "625 mg", 500.0, "Tablet", "oral", "GSK"),
+    ("MED-AUG625B", "Augmentin", "Amoxicillin + Clavulanic Acid", "625 mg", 500.0, "Tablet", "oral", "GSK"),
+    ("MED-ENZOFLAM", "Enzoflam", "Diclofenac + Paracetamol + Serratiopeptidase", "50 mg + 325 mg + 15 mg", 50.0, "Tablet", "oral", "Alkem"),
+    ("MED-HEXIGEL", "Hexigel", "Chlorhexidine Gluconate", "1%", 10.0, "Gel", "topical", "ICPA"),
+    ("MED-HEXIGEL2", "Hexigel gum paint", "Chlorhexidine Gluconate", "1%", 10.0, "Gel", "topical", "ICPA"),
     ("MED-MOX500", "Mox", "Amoxicillin", "500 mg", 500.0, "Capsule", "oral", "Sun Pharma"),
     ("MED-MOX250", "Mox", "Amoxicillin", "250 mg", 250.0, "Capsule", "oral", "Sun Pharma"),
     ("MED-NOVAMOX500", "Novamox", "Amoxicillin", "500 mg", 500.0, "Capsule", "oral", "Cipla"),
